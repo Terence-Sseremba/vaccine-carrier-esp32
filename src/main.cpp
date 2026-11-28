@@ -8,6 +8,8 @@
 #include "logic.h"
 #include "sms_policy.h"
 #include "sim800_uart.h"
+#include "logging_coordinator.h"
+#include <esp_random.h>
 #if __has_include("local_sms_config.h")
 #include "local_sms_config.h"
 #else
@@ -24,6 +26,8 @@ SmsPolicyTracker smsTracker;
 HardwareSerial gsmSerial(2);
 Sim800Uart gsmUart(gsmSerial);
 SmsTransport smsTransport(SMS_RECIPIENT);
+logging::Coordinator<> logCoordinator;
+logging::UnavailableSink logSink; // No physical storage driver in VC-006C1.
 uint32_t previousRead = 0;
 uint32_t previousStatus = 0;
 float lastTemperature = NAN;
@@ -91,6 +95,12 @@ const char* smsOutcomeText(SmsOutcome outcome) {
 
 void setup() {
   Serial.begin(115200);
+  char bootId[logging::BOOT_CAPACITY];
+  // Best effort only: no persistent identity or guaranteed entropy across resets.
+  snprintf(bootId, sizeof bootId, "boot-%08lx-%08lx",
+      static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
+  if (!logCoordinator.begin(bootId, static_cast<uint32_t>(millis())))
+    Serial.println("LOG initialization rejected.");
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   oledPresent = display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDRESS);
   if (!oledPresent) Serial.println("OLED not detected: serial monitor remains usable.");
@@ -131,6 +141,7 @@ void processSample(float temperature, uint32_t now) {
   if (smsTransport.droppedFull() != beforeFull)
     Serial.println("SMS QUEUE OVERFLOW: oldest event evicted.");
   showStatus(temperature, state);
+  logCoordinator.sample(temperature, state, alert, smsEvent, now);
 }
 
 void loop() {
@@ -195,11 +206,27 @@ void loop() {
     }
     Serial.println();
   }
+  logCoordinator.observeSms(logging::SmsSnapshot::read(smsTransport), now);
+  logCoordinator.service(logSink, static_cast<uint32_t>(millis()));
   if (uint32_t(now - previousStatus) >= STATUS_INTERVAL_MS) {
     previousStatus = now;
     Serial.print("STATUS: "); Serial.print(stateText(lastState));
     Serial.print(" T="); Serial.print(lastTemperature);
     Serial.print(" GSM="); Serial.print(smsTransport.statusLabel());
     Serial.print(" queued="); Serial.println(smsTransport.queued());
+    char logLine[384]; // Fixed workspace avoids Print::printf's long-line allocation.
+    const int logLength = snprintf(logLine, sizeof logLine,
+        "LOG q=%u lost=%llu rejected=%llu invalid=%llu format=%llu storage=%s accepted=%llu failed=%llu unavailable=%llu\n",
+        static_cast<unsigned>(logCoordinator.queued()),
+        static_cast<unsigned long long>(logCoordinator.dropped()),
+        static_cast<unsigned long long>(logCoordinator.rejectedQueue()),
+        static_cast<unsigned long long>(logCoordinator.rejectedConstruction()),
+        static_cast<unsigned long long>(logCoordinator.formatFailures()), logCoordinator.healthText(),
+        static_cast<unsigned long long>(logCoordinator.accepted()),
+        static_cast<unsigned long long>(logCoordinator.failed()),
+        static_cast<unsigned long long>(logCoordinator.unavailable()));
+    if (logLength >= 0 && static_cast<size_t>(logLength) < sizeof logLine)
+      Serial.write(reinterpret_cast<const uint8_t*>(logLine), static_cast<size_t>(logLength));
+    else Serial.println("LOG diagnostic formatting failed.");
   }
 }
