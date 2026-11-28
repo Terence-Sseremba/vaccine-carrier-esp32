@@ -7,6 +7,7 @@ on:
       - feature/vc-004-monitoring-sms-policy
       - feature/vc-005-sim800l-transport
       - feature/vc-006b-logging-core
+      - feature/vc-006c1-firmware-logging
   pull_request:
 
 permissions:
@@ -33,3 +34,7 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_logging.cpp -o test_logging
           ./test_logging
+      - name: Compile and run logging coordinator tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_logging_coordinator.cpp -o test_logging_coordinator
+          ./test_logging_coordinator
