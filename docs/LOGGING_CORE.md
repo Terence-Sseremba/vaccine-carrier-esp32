@@ -139,3 +139,75 @@ require later approved hardware validation. The coordinator and sink must be use
 from one execution context, with no reentrant calls; accepted sinks must copy any
 record they retain after returning. Queue/boot/retry/flush decisions for physical
 storage remain subject to later approval.
+
+## VC-006C2A software CSV storage adapter
+
+`include/file_storage.h` defines one active file with open/create, close, size,
+bounded read, counted append, flush, and truncate operations. It has no Arduino,
+ESP32, SPI, or SD dependency. `include/csv_storage_sink.h` implements the existing
+`Sink` contract using an injected `FileStorage`. Temperature records go to
+`temperature.csv` with `TEMPERATURE_HEADER`; event records go to `events.csv` with
+`EVENT_HEADER`. The formatter in `logging_core.h` remains the source of row bytes.
+The memory fake in `test/fake_file_storage.h` injects operation failures and retains
+exact file bytes across simulated adapter restarts. Production `src/main.cpp` still
+uses `UnavailableSink`; there is no physical storage integration.
+
+The adapter accepts a row only after a full counted append and successful flush,
+or when a later scan finds the exact pending serialized row complete at the tail.
+It reports Unavailable for backend inaccessibility and Failed for other I/O,
+formatting, validation, repair, or scan-budget outcomes. Neither flush success nor
+reconciliation proves physical power-loss durability. Boot ID collisions and
+misleading backend reports can cause duplicate or missing records. RAM queue
+contents are lost on restart. This adapter does not add another queue.
+
+An existing file's header must match exactly. A new header is appended and flushed
+before a row. Row scanning treats CRLF inside quoted fields as data and recognizes
+doubled quotes. A valid final row without its optional CRLF is preserved; a CRLF
+separator is appended and flushed before the next row. If that row is the pending
+record's exact content except for CRLF, adding and flushing CRLF completes it
+without a duplicate append. An invalid interior row,
+mismatched or partial header, or unknown tail fails closed. Automatic truncation is
+currently disabled: this adapter has no durable evidence establishing ownership
+of an interrupted append and its offset. A matching prefix, even a long one, does
+not establish ownership. Short writes therefore require operator recovery when
+they leave incomplete CSV. Restarted adapters preserve unknown tails. A separator
+write accepting only CR also fails closed with AmbiguousTail on retry; it is never
+truncated. The truncate backend operation is reserved for a future approved
+ownership mechanism, and the repair counter remains zero.
+
+A successful FileStorage open must hold an exclusive content lease until close,
+covering other writers and media replacement. generation() returns a token that
+never repeats after content modification, append, truncation, rollback or file/media
+replacement, including same-size changes, across reopen calls. Token exhaustion or
+inability to establish continuity must fail closed. The adapter compares tokens
+before using cached scans, after each read and before reconciliation or append.
+Own writes invalidate the cached generation. A generation comparison alone is not
+atomicity: the exclusive lease must prevent changes between that comparison and
+append/flush. A future physical backend must actually enforce these guarantees;
+filesystem size or timestamp alone is insufficient. The fake's setFile method is
+the replacement/modification API; direct mutation of its inspection maps is outside
+the fake contract. Fault tests deliberately violate the lease to check detection
+at the explicit validation boundaries.
+
+The configurable scan budget limits bytes read during one `write()` call, including
+incremental validation of an existing file. On budget exhaustion the sink returns
+Failed with a Budget diagnostic and retains scan progress for the next service
+opportunity. The coordinator still offers at most one attempt per 1000 ms; it may
+emit a storage-failure health edge while scanning and a recovery edge on later
+acceptance. No immediate retry loop occurs. The budget does not limit time spent
+inside a backend operation, so physical backend timing needs separate validation.
+The optional injected `StorageClock` reports observed call latency in microseconds;
+host measurements do not establish firmware timing bounds.
+
+Diagnostics expose last destination, operation and error, short-write count,
+repair count (currently zero), acceptance-after-failure count, and last measured
+latency. The coordinator's existing queue loss and health counters remain the
+authoritative logging-level view. Fault-injection tests cover exact CSV bytes,
+retries, disconnection, partial writes, ambiguous flushes, fail-closed tails, malformed
+content, budgeted scans, and queue interaction. No physical SD, power-loss, or
+watchdog behavior is validated here.
+
+Unread uint64_t lengths are capped to the fixed chunk and remaining byte budget
+before size_t conversion. A zero or short read exits with failure; every successful
+scan iteration consumes positive bytes. No multi-gigabyte allocation is needed for
+the synthetic 4 GiB boundary regression.

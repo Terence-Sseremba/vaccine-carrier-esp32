@@ -38,3 +38,7 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_logging_coordinator.cpp -o test_logging_coordinator
           ./test_logging_coordinator
+      - name: Compile and run CSV storage adapter tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude -Itest test/test_csv_storage_sink.cpp -o test_csv_storage_sink
+          ./test_csv_storage_sink
