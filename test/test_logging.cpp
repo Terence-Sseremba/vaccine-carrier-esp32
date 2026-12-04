@@ -18,6 +18,22 @@ static bool sameRecord(const Record& a, const Record& b) {
   return std::string(left) == right;
 }
 int main() {
+  static_assert(static_cast<int>(WriteResult::Unavailable) == 0);
+  static_assert(static_cast<int>(WriteResult::Accepted) == 1);
+  static_assert(static_cast<int>(WriteResult::Failed) == 2);
+  Queue<2> progressQueue; FakeSink progressSink; Factory pf("progress"); Record pr;
+  assert(pf.event(pr, 0, Event::Boot) && progressQueue.push(pr));
+  progressSink.result = WriteResult::InProgress;
+  assert(progressQueue.service(progressSink) == WriteResult::InProgress);
+  assert(progressQueue.size() == 1 && progressQueue.health() == Health::Unknown);
+  progressSink.result = WriteResult::Failed; progressQueue.service(progressSink);
+  progressSink.result = WriteResult::InProgress;
+  progressQueue.service(progressSink); progressQueue.service(progressSink);
+  assert(progressQueue.health() == Health::Failed && progressQueue.writeFailures() == 1);
+  assert(progressQueue.recoveries() == 0 && progressQueue.front()->sequence == pr.sequence);
+  progressSink.result = WriteResult::Accepted; progressQueue.service(progressSink);
+  assert(progressQueue.size() == 0 && progressQueue.recoveries() == 1);
+
   Factory factory("journey-1"); Record t, e;
   assert(factory.ready());
   assert(factory.temperature(t, 0, 4.25f, Status::Normal, true));

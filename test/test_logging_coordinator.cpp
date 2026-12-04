@@ -87,6 +87,22 @@ static void submissionThenRegistrationError() {
   }
 }
 int main() {
+  Coordinator<> progress; FakeStorage progressSink;
+  assert(progress.begin("progress", 0));
+  progressSink.result = WriteResult::Failed;
+  assert(progress.service(progressSink, 0));
+  const auto progressPending = progress.queued();
+  progressSink.result = WriteResult::InProgress;
+  assert(!progress.service(progressSink, 999));
+  assert(progress.service(progressSink, 1000) && progress.service(progressSink, 2000));
+  assert(progress.queued() == progressPending && progress.health() == Health::Failed);
+  assert(progress.failed() == 1 && progress.accepted() == 0 && progress.unavailable() == 0);
+  progressSink.result = WriteResult::Accepted;
+  assert(progress.service(progressSink, 3000));
+  drain(progress, progressSink, 4000);
+  assert(count(progressSink, Event::StorageFailure) == 1);
+  assert(count(progressSink, Event::StorageRecovered) == 1);
+
   submissionThenRegistrationError();
   static_assert(READ_INTERVAL_MS == 2000U, "Existing monitoring interval");
   static_assert(DEFAULT_INTERVAL_MS == 30000U, "Approved logging interval");
