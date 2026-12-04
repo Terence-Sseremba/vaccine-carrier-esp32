@@ -10,6 +10,11 @@ enum class FileResult { Ok, Unavailable, Failed };
 // A successful open holds an exclusive content lease until close (including media
 // replacement). Backends unable to provide this must fail open. Generation tokens
 // never repeat across content changes or replacement; exhaustion fails closed.
+// Tokens are per destination: unrelated mutations must not change this token.
+// Ordinary reopen preserves it; remount/replacement must use a new incarnation.
+// Every operation requires the lease; loss must fail before reporting success.
+// Exclusive lease excludes external changes between token checks and mutation.
+// close is idempotent; flush reports all acceptance-relevant errors before close.
 // One active file, one writer. All counts are bytes; append reports actual bytes.
 // Implementations must make readAt/size observe their own completed append calls.
 class FileStorage {

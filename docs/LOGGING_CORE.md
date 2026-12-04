@@ -54,8 +54,9 @@ No queue can guarantee retention under unlimited load. Counters are uint64_t and
 can wrap after 2^64 increments. Neither factory nor queue is thread safe.
 
 Implement `Sink::write(const Record&)` for a future storage adapter. It returns
-Unavailable, Failed, or Accepted. `Queue::service()` makes at most one attempt;
-only Accepted removes the head. Failed/Unavailable retain it. Empty service makes
+Unavailable, Failed, Accepted, or InProgress. `Queue::service()` makes at most one attempt;
+only Accepted removes the head. Failed/Unavailable/InProgress retain it.
+InProgress leaves health and failure/recovery counters unchanged. Empty service makes
 no sink call and returns Unavailable without changing health. Health transitions,
 failure count and recovery count are queryable; first success after Failed or
 Unavailable increments recoveries. Caller controls retries/backoff and observes
@@ -181,7 +182,8 @@ never repeats after content modification, append, truncation, rollback or file/m
 replacement, including same-size changes, across reopen calls. Token exhaustion or
 inability to establish continuity must fail closed. The adapter compares tokens
 before using cached scans, after each read and before reconciliation or append.
-Own writes invalidate the cached generation. A generation comparison alone is not
+Verified successful appends advance the cached generation and size.
+Uncertain mutations invalidate the cache. A generation comparison alone is not
 atomicity: the exclusive lease must prevent changes between that comparison and
 append/flush. A future physical backend must actually enforce these guarantees;
 filesystem size or timestamp alone is insufficient. The fake's setFile method is
@@ -191,10 +193,9 @@ at the explicit validation boundaries.
 
 The configurable scan budget limits bytes read during one `write()` call, including
 incremental validation of an existing file. On budget exhaustion the sink returns
-Failed with a Budget diagnostic and retains scan progress for the next service
-opportunity. The coordinator still offers at most one attempt per 1000 ms; it may
-emit a storage-failure health edge while scanning and a recovery edge on later
-acceptance. No immediate retry loop occurs. The budget does not limit time spent
+InProgress with a Budget diagnostic and retains scan progress for the next service
+opportunity. The coordinator still offers at most one attempt per 1000 ms; normal scanning emits no failure or recovery edge. A genuine failure remains
+recorded through progress; only acceptance establishes recovery. No immediate retry loop occurs. The budget does not limit time spent
 inside a backend operation, so physical backend timing needs separate validation.
 The optional injected `StorageClock` reports observed call latency in microseconds;
 host measurements do not establish firmware timing bounds.
@@ -211,3 +212,82 @@ Unread uint64_t lengths are capped to the fixed chunk and remaining byte budget
 before size_t conversion. A zero or short read exits with failure; every successful
 scan iteration consumes positive bytes. No multi-gigabyte allocation is needed for
 the synthetic 4 GiB boundary regression.
+
+## VC-006C2B-H1 storage contract and throughput hardening
+
+WriteResult appends InProgress without renumbering the previous outcomes. A sink
+call returning it still counts as a coordinator service invocation and consumes
+the existing 1000 ms opportunity. It never acknowledges the head, changes health,
+or increments failure or recovery counters. The adapter's genuine-failure latch
+also survives progress. No new Health state or immediate retry loop is introduced.
+
+Each destination keeps independent parser progress and validated token/size/tail.
+Reopen requires an exclusive lease and matching token AND exact size before reuse.
+Successful exact appends and flushes obtain a post-write token and verify the exact
+expected size before advancing cached state. Overflow is checked before mutation.
+This relies on the backend lease excluding unrelated changes throughout the
+operation; adopting a post-write token alone is not a concurrency guarantee.
+Short writes, failed flushes, token errors and lease loss invalidate trusted state.
+Reconstruction begins untrusted. Ambiguous full rows can be reconciled only after
+conservative validation; incomplete rows and headers remain unchanged and blocked.
+The recoveryRequired() query classifies the last header mismatch, invalid CSV or
+ambiguous tail as requiring operator recovery. It does not clear queue failure
+health. No automatic truncation, rotation, overwrite or quarantine is performed.
+
+Scan state stores bytes, never a borrowed Record pointer. If overflow evicts a
+routine head during scanning, the next service formats the actual current head.
+Queue admission, ordering, priority and capacity remain unchanged.
+
+The deterministic fake now owns private content and per-file continuity tokens.
+A checked allocator never wraps or reuses tokens; exhaustion prevents mutation.
+Supported external replacement is rejected while leased, competing open fails,
+and all file operations require an active lease. Denied adapter opens do not close
+another caller's lease. Explicit loseLease, exhaustTokens and violateLease hooks
+are fault injection, distinct from normal backend operations. Changes to one file
+do not invalidate the other's token. Flush rollback changes the affected token.
+This models a single-threaded lease; it is not a physical backend or a thread-safe
+filesystem. Physical removal and remount continuity must be established separately.
+
+Host regressions distinguish cold validation from steady append throughput,
+including continued sample/event production, queue-head eviction, genuine failure
+followed by progress, same-size replacement, ambiguous flush, partial writes,
+lease denial/loss, exhaustion, reconstruction, 4 GiB lengths and zero-byte reads.
+Test loops use explicit limits. Finite queue retention during arbitrarily long
+startup validation is not guaranteed. Production still uses UnavailableSink.
+No physical SD compatibility, power-loss durability, exactly-once persistence,
+RAM queue persistence over reset, safe removal, or real-time latency is established
+by these software tests. Backend operation latency remains unbounded by byte budgets.
+
+## H1-R2 corrections and validation status
+
+The CSV parser now rejects a delimiter after the schema's final expected field:
+it introduces an extra column even when the added field is empty. Tests written
+for both destinations cover trailing delimiters, extra nonempty columns, malformed
+interior/final rows, optional terminators, unchanged bytes and no append. Valid
+quoted commas, doubled quotes and multiline fields continue to use formatCsv().
+These are implemented checks and test definitions, subject to runtime verification.
+
+Backend Unavailable results are preserved at token checks and post-write token/size
+verification. A successful backend call with a mismatched token or size remains
+Failed/Continuity. Publication uses the existing FileResult internally; no public
+result or file method was added. Every uncertain exit invalidates affected cached
+validation. Tests written cover missing availability at initial/read/reconciliation
+checks and after append, queue retention, conservative rescan and no duplicate append.
+The steady-state tests use distinct records and compare complete destination bytes;
+continued production asserts 41 accepted records, zero losses and exact output.
+Same-destination eviction asserts one loss and only the surviving sample rows.
+
+No H1 host suite currently has a verified runtime pass. Earlier H1 compilations
+were reported successful, but Windows Smart App Control blocked executable launches;
+the apparent coordinator pass was invalidated by matching enforcement evidence.
+The PlatformIO launcher was blocked before H1 firmware compilation. The earlier
+separate ESP32 adapter compilation was compile-only and did not link the adapter
+into production. During H1-R2, the ordinary storage-test compilation attempt exited
+with code 1 and no diagnostic output; no successful R2 compilation or execution is
+claimed. Known-blocked executables and PlatformIO were not relaunched. All R2 test
+outcomes remain unverified pending an authorized execution environment.
+
+No physical SD backend is integrated. Host checks cannot establish physical media
+reliability, power-loss durability or exactly-once storage. RAM queue records remain
+volatile across reset. No hardware validation or firmware runtime timing evidence
+is established by this correction pass.

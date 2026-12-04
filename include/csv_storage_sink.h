@@ -17,7 +17,7 @@ class StorageClock {
 };
 
 // A synchronous, software-only sink. Scan budget limits bytes read per write call,
-// not backend call latency. A budget result is Failed and retains the queue head.
+// not backend call latency. A budget result is InProgress and retains the queue head.
 class CsvStorageSink : public Sink {
  public:
   explicit CsvStorageSink(FileStorage& files, size_t scanBudget = 512, const StorageClock* clock = nullptr)
@@ -37,6 +37,7 @@ class CsvStorageSink : public Sink {
     auto result = files_.open(destination_);
     if (result != FileResult::Ok)
       return finish(map(result), StorageOperation::Open, error(result), started);
+    ownsFile_ = true;
     uint64_t generation = 0;
     result = files_.generation(generation);
     if (result != FileResult::Ok)
@@ -87,7 +88,10 @@ class CsvStorageSink : public Sink {
             result == FileResult::Ok ? StorageError::Io : error(result), started);
       }
       uint64_t observed = 0;
-      if (files_.generation(observed) != FileResult::Ok || observed != generation)
+      result = files_.generation(observed);
+      if (result != FileResult::Ok)
+        return finish(map(result), StorageOperation::Validate, error(result), started);
+      if (observed != generation)
         return finish(WriteResult::Failed, StorageOperation::Validate, StorageError::Continuity, started);
       for (size_t i = 0; i < got; ++i) {
         const char c = chunk[i];
@@ -118,7 +122,7 @@ class CsvStorageSink : public Sink {
       remaining -= got;
     }
     if (scan.offset != fileSize)
-      return finish(WriteResult::Failed, StorageOperation::Budget, StorageError::Budget, started);
+      return finish(WriteResult::InProgress, StorageOperation::Budget, StorageError::Budget, started);
 
     if (scan.rowLength) {
       if (validRow(scan.row, scan.rowLength, temperature) && !scan.quoted) {
@@ -131,10 +135,15 @@ class CsvStorageSink : public Sink {
       }
     }
     uint64_t observed = 0;
-    if (files_.generation(observed) != FileResult::Ok || observed != generation)
+    result = files_.generation(observed);
+    if (result != FileResult::Ok)
+      return finish(map(result), StorageOperation::Validate, error(result), started);
+    if (observed != generation)
       return finish(WriteResult::Failed, StorageOperation::Validate, StorageError::Continuity, started);
     if (scan.lastLength == rowLength && std::memcmp(scan.last, expected, rowLength) == 0)
       return finish(WriteResult::Accepted, StorageOperation::Validate, StorageError::None, started);
+    if (fileSize > UINT64_MAX - rowLength - (scan.needsSeparator ? 2U : 0U))
+      return finish(WriteResult::Failed, StorageOperation::Size, StorageError::Continuity, started);
     if (scan.needsSeparator) {
       const bool completingPending = scan.lastLength + 2 == rowLength &&
           std::memcmp(scan.last, expected, scan.lastLength) == 0;
@@ -151,9 +160,15 @@ class CsvStorageSink : public Sink {
         reset(scan);
         return finish(map(result), StorageOperation::Flush, error(result), started);
       }
+      if (fileSize > UINT64_MAX - 2)
+        return finish(WriteResult::Failed, StorageOperation::Size, StorageError::Continuity, started);
       fileSize += 2;
       scan.needsSeparator = false;
       if (completingPending) {
+        result = publish(scan, fileSize);
+        if (result != FileResult::Ok)
+          return finish(map(result), StorageOperation::Validate,
+              result == FileResult::Unavailable ? StorageError::Unavailable : StorageError::Continuity, started);
         scan.offset = scan.knownSize = scan.rowStart = fileSize;
         std::memcpy(scan.last, expected, rowLength);
         scan.lastLength = rowLength;
@@ -180,10 +195,17 @@ class CsvStorageSink : public Sink {
     scan.quoted = false;
     std::memcpy(scan.last, expected, rowLength);
     scan.lastLength = rowLength;
-    reset(scan); // Our append changed generation; validate anew next time.
+    result = publish(scan, fileSize + rowLength);
+    if (result != FileResult::Ok)
+      return finish(map(result), StorageOperation::Validate,
+          result == FileResult::Unavailable ? StorageError::Unavailable : StorageError::Continuity, started);
     return finish(WriteResult::Accepted, StorageOperation::Flush, StorageError::None, started);
   }
 
+  bool recoveryRequired() const {
+    return error_ == StorageError::HeaderMismatch || error_ == StorageError::InvalidCsv ||
+        error_ == StorageError::AmbiguousTail;
+  }
   const char* destination() const { return destination_; }
   StorageOperation lastOperation() const { return operation_; }
   StorageError lastError() const { return error_; }
@@ -199,6 +221,16 @@ class CsvStorageSink : public Sink {
     bool quoted = false, needsSeparator = false;
     char row[512] = {}, last[512] = {};
   };
+  FileResult publish(Scan& s, uint64_t expectedSize) {
+    uint64_t token = 0, actual = 0;
+    FileResult result = files_.generation(token);
+    if (result != FileResult::Ok) return result;
+    result = files_.size(actual);
+    if (result != FileResult::Ok) return result;
+    if (actual != expectedSize || token == s.generation) return FileResult::Failed;
+    s.generation = token;
+    return FileResult::Ok;
+  }
   static void reset(Scan& s) { s = Scan{}; }
   static WriteResult map(FileResult r) {
     return r == FileResult::Unavailable ? WriteResult::Unavailable : WriteResult::Failed;
@@ -241,8 +273,11 @@ class CsvStorageSink : public Sink {
       }
       end[fields] = pos;
       ++fields;
-      if (pos < length) ++pos;
-      else break;
+      if (pos < length) {
+        // A delimiter starts another field, including an empty trailing field.
+        if (fields == expectedFields) return false;
+        ++pos;
+      } else break;
     }
     if (fields != expectedFields || end[0] - start[0] <= 2) return false;
     for (unsigned field = 1; field <= 2; ++field) {
@@ -279,12 +314,13 @@ class CsvStorageSink : public Sink {
     return true;
   }
   WriteResult finish(WriteResult result, StorageOperation operation, StorageError errorCode, uint64_t started) {
-    files_.close();
+    if (ownsFile_) files_.close();
+    ownsFile_ = false;
     operation_ = operation; error_ = errorCode;
-    if (result != WriteResult::Accepted && errorCode != StorageError::Budget)
+    if (result != WriteResult::Accepted && result != WriteResult::InProgress)
       reset(scans_[std::strcmp(destination_, "temperature.csv") == 0 ? 0 : 1]);
     if (result == WriteResult::Accepted && previouslyFailed_) ++recoveries_;
-    previouslyFailed_ = result != WriteResult::Accepted;
+    if (result != WriteResult::InProgress) previouslyFailed_ = result != WriteResult::Accepted;
     if (clock_) lastLatency_ = clock_->micros() - started;
     return result;
   }
@@ -296,7 +332,7 @@ class CsvStorageSink : public Sink {
   StorageOperation operation_ = StorageOperation::None;
   StorageError error_ = StorageError::None;
   uint64_t shortWrites_ = 0, repairs_ = 0, recoveries_ = 0, lastLatency_ = 0;
-  bool previouslyFailed_ = false;
+  bool previouslyFailed_ = false, ownsFile_ = false;
 };
 
 } // namespace logging

@@ -21,7 +21,7 @@ static void complete(CsvStorageSink& sink, const Record& r, unsigned limit = 200
   for (unsigned i = 0; i < limit; ++i) {
     const auto result = sink.write(r);
     if (result == WriteResult::Accepted) return;
-    assert(result == WriteResult::Failed && sink.lastError() == StorageError::Budget);
+    assert(result == WriteResult::InProgress && sink.lastError() == StorageError::Budget);
   }
   assert(false && "scan failed to complete within test limit");
 }
@@ -40,11 +40,11 @@ static void normalAndBudget() {
   complete(s, t1); complete(s, e); complete(s, t2);
   assert(f.bytes("temperature.csv") == std::string(TEMPERATURE_HEADER) + csv(t1) + csv(t2));
   assert(f.bytes("events.csv") == std::string(EVENT_HEADER) + csv(e));
-  assert(s.lastLatencyMicros() == 7 && s.recoveries() > 0); // Budget had retained a head.
+  assert(s.lastLatencyMicros() == 7 && s.recoveries() == 0); // Budget had retained a head.
   assert(s.destination() == std::string("temperature.csv"));
   // Reopen with fresh scan state, including a record spanning physical lines.
   CsvStorageSink reopened(f, 31);
-  assert(reopened.write(t2) == WriteResult::Failed && reopened.lastError() == StorageError::Budget);
+  assert(reopened.write(t2) == WriteResult::InProgress && reopened.lastError() == StorageError::Budget);
   complete(reopened, t2);
   complete(reopened, e);
   assert(f.bytes("events.csv") == std::string(EVENT_HEADER) + csv(e));
@@ -194,9 +194,9 @@ static void queueIntegration() {
   assert(queue.push(low) && queue.dropped() == 1); // Evicts routine sample.
   assert(!queue.push(sample) && queue.dropped() == 2); // All important.
   f.available = true;
-  while (queue.size()) {
+  for (unsigned attempt = 0; queue.size() && attempt < 200; ++attempt) {
     const auto result = queue.service(s);
-    assert(result == WriteResult::Accepted || (result == WriteResult::Failed && s.lastError() == StorageError::Budget));
+    assert(result == WriteResult::Accepted || (result == WriteResult::InProgress && s.lastError() == StorageError::Budget));
   }
   assert(queue.health() == Health::Healthy);
   assert(queue.size() == 0 && queue.dropped() == 2);
@@ -227,7 +227,7 @@ static void continuityAndBoundaries() {
   const auto good = std::string(EVENT_HEADER) + csv(r);
   f.setFile("events.csv", good);
   CsvStorageSink s(f, 8);
-  assert(s.write(r) == WriteResult::Failed && s.lastError() == StorageError::Budget);
+  assert(s.write(r) == WriteResult::InProgress && s.lastError() == StorageError::Budget);
   auto bad = good; bad[0] = 'X';
   f.setFile("events.csv", bad); // Same size between scan opportunities.
   assert(s.write(r) == WriteResult::Failed && s.lastError() == StorageError::HeaderMismatch);
@@ -242,7 +242,7 @@ static void continuityAndBoundaries() {
     unsigned changeAt = 0;
     logging::FileResult generation(uint64_t& token) override {
       if (++checks == changeAt) {
-        auto bytes = files.at(active); bytes[0] = 'X'; setFile(active, bytes);
+        auto data = bytes("events.csv"); data[0] = 'X'; assert(violateLease("events.csv", data));
       }
       return FakeFileStorage::generation(token);
     }
@@ -264,7 +264,7 @@ static void continuityAndBoundaries() {
     }
   } large;
   CsvStorageSink ls(large, 7);
-  assert(ls.write(r) == WriteResult::Failed && ls.lastError() == StorageError::Budget);
+  assert(ls.write(r) == WriteResult::InProgress && ls.lastError() == StorageError::Budget);
   assert(large.requested == 7);
   struct ZeroRead : FakeFileStorage {
     logging::FileResult readAt(uint64_t, char*, size_t, size_t& got) override {
@@ -286,7 +286,238 @@ static void continuityAndBoundaries() {
   assert(sep.bytes("events.csv") == bare + "\r" && sep.calls[Op::Truncate] == 0);
 }
 
+static void hardening() {
+  Factory factory("load"); Record old, next, temp;
+  assert(factory.event(old, 0, Event::Boot, "historical"));
+  assert(factory.event(next, 1, Event::SmsAttempt));
+  assert(factory.temperature(temp, 2, 4, Status::Normal, true));
+  std::string history = EVENT_HEADER;
+  for (unsigned i = 0; i < 100; ++i) history += csv(old);
+  FakeFileStorage f; assert(f.setFile("events.csv", history));
+  CsvStorageSink sink(f, 128);
+  complete(sink, next);
+  const auto reads = f.calls[Op::Read];
+  std::string expectedEvents = history + csv(next), expectedTemperature = TEMPERATURE_HEADER;
+  for (unsigned i = 0; i < 50; ++i) {
+    Record row, reading; assert(factory.event(row, i, Event::SmsAttempt)); complete(sink, row);
+    assert(factory.temperature(reading, i, 4.0f + i / 100.0f, Status::Normal, true));
+    complete(sink, reading);
+    expectedEvents += csv(row); expectedTemperature += csv(reading);
+  }
+  // Temperature initialization costs one read; subsequent alternating writes retain both caches.
+  assert(f.calls[Op::Read] == reads + 1);
+  assert(f.bytes("events.csv") == expectedEvents);
+  assert(f.bytes("temperature.csv") == expectedTemperature);
+  assert(sink.recoveries() == 0);
+  const auto beforeReplacement = f.calls[Op::Read];
+  assert(f.setFile("temperature.csv", std::string(TEMPERATURE_HEADER) + csv(temp)));
+  complete(sink, next); // Only temperature changed: events cache remains valid.
+  assert(f.calls[Op::Read] == beforeReplacement);
+  complete(sink, temp); assert(f.calls[Op::Read] > beforeReplacement);
+
+  std::string temperatureHistory = TEMPERATURE_HEADER;
+  for (unsigned i = 0; i < 100; ++i) temperatureHistory += csv(temp);
+  FakeFileStorage qf; assert(qf.setFile("temperature.csv", temperatureHistory));
+  CsvStorageSink qs(qf, 7); Queue<2> queue;
+  Record evicted, survivor, replacement;
+  assert(factory.temperature(evicted, 100, 3, Status::Normal, true));
+  assert(factory.temperature(survivor, 101, 5, Status::Normal, true));
+  assert(factory.temperature(replacement, 102, 6, Status::Normal, true));
+  assert(queue.push(evicted));
+  assert(queue.service(qs) == WriteResult::InProgress);
+  const auto scanReads = qf.calls[Op::Read];
+  assert(queue.push(survivor) && queue.push(replacement));
+  assert(queue.dropped() == 1 && queue.front()->sequence == survivor.sequence);
+  for (unsigned i = 0; queue.size() && i < 2000; ++i) queue.service(qs);
+  assert(queue.size() == 0 && queue.health() == Health::Healthy);
+  assert(queue.dropped() == 1 && queue.writeFailures() == 0 && queue.recoveries() == 0);
+  assert(qf.calls[Op::Read] > scanReads);
+  assert(qf.bytes("temperature.csv") == temperatureHistory + csv(survivor) + csv(replacement));
+
+  FakeFileStorage cf; assert(cf.setFile("events.csv", history));
+  CsvStorageSink cs(cf, 128); Coordinator<> coordinator;
+  assert(coordinator.begin("continued", 0));
+  const AlertDecision quiet{false, false, false};
+  Factory expectedFactory("continued"); Record expected;
+  assert(expectedFactory.event(expected, 0, Event::Boot, "uptime clock; boot identity best effort"));
+  std::string producedEvents = history + csv(expected), producedTemperature = TEMPERATURE_HEADER;
+  for (uint32_t second = 0; second < 300; ++second) {
+    if (second % 2 == 0) coordinator.sample(4, TempState::Normal, quiet, {}, second * 1000);
+    if (second % 10 == 0) assert(coordinator.event(second * 1000, Event::SmsAttempt));
+    if (second % 30 == 0) {
+      assert(expectedFactory.temperature(expected, second * 1000, 4, Status::Normal, true));
+      producedTemperature += csv(expected);
+    }
+    if (second % 10 == 0) {
+      assert(expectedFactory.event(expected, second * 1000, Event::SmsAttempt));
+      producedEvents += csv(expected);
+    }
+    coordinator.service(cs, second * 1000);
+  }
+  for (uint32_t second = 300; coordinator.queued() && second < 500; ++second)
+    coordinator.service(cs, second * 1000);
+  assert(coordinator.queued() == 0 && coordinator.dropped() == 0);
+  assert(coordinator.accepted() == 41 && coordinator.rejectedQueue() == 0);
+  assert(cf.bytes("events.csv") == producedEvents);
+  assert(cf.bytes("temperature.csv") == producedTemperature);
+  assert(coordinator.failed() == 0 && coordinator.unavailable() == 0 && cs.recoveries() == 0);
+  assert(cf.bytes("events.csv").find("STORAGE_FAILURE") == std::string::npos);
+  assert(cf.bytes("events.csv").find("STORAGE_RECOVERED") == std::string::npos);
+
+  FakeFileStorage lease; assert(lease.setFile("events.csv", history));
+  assert(lease.open("events.csv") == FileResult::Ok);
+  uint64_t token; assert(lease.generation(token) == FileResult::Ok);
+  assert(lease.open("temperature.csv") == FileResult::Failed);
+  assert(!lease.setFile("events.csv", "bad"));
+  CsvStorageSink denied(lease);
+  assert(denied.write(next) == WriteResult::Failed);
+  uint64_t stillToken = 0;
+  assert(lease.generation(stillToken) == FileResult::Ok && stillToken == token);
+  lease.loseLease(); size_t written = 99;
+  assert(lease.append("x", 1, written) == FileResult::Failed && written == 0);
+  assert(lease.bytes("events.csv") == history);
+  assert(lease.open("events.csv") == FileResult::Ok);
+  lease.exhaustTokens();
+  assert(lease.append("x", 1, written) == FileResult::Failed && written == 0);
+  assert(lease.truncate(0) == FileResult::Failed);
+  lease.close(); assert(!lease.setFile("events.csv", "bad"));
+  assert(lease.bytes("events.csv") == history);
+  CsvStorageSink exhausted(lease);
+  assert(exhausted.write(next) == WriteResult::Failed);
+  assert(lease.bytes("events.csv") == history);
+
+  struct LostLease : FakeFileStorage {
+    FileResult append(const char* data, size_t length, size_t& written) override {
+      loseLease(); return FakeFileStorage::append(data, length, written);
+    }
+  } lost;
+  assert(lost.setFile("events.csv", EVENT_HEADER));
+  CsvStorageSink lostSink(lost);
+  assert(lostSink.write(next) == WriteResult::Failed);
+  assert(lost.bytes("events.csv") == EVENT_HEADER);
+  // A successful append with failed post-write verification is not acknowledged.
+  struct BadSize : FakeFileStorage {
+    bool appended = false;
+    FileResult append(const char* data, size_t length, size_t& count) override {
+      const auto result = FakeFileStorage::append(data, length, count);
+      appended = true; return result;
+    }
+    FileResult size(uint64_t& size) override {
+      const auto result = FakeFileStorage::size(size);
+      if (appended && result == FileResult::Ok) ++size;
+      return result;
+    }
+  } wrongSize;
+  assert(wrongSize.setFile("events.csv", EVENT_HEADER));
+  CsvStorageSink sizeSink(wrongSize);
+  assert(sizeSink.write(next) == WriteResult::Failed);
+  assert(sizeSink.lastError() == StorageError::Continuity);
+
+  for (size_t cut : {size_t(0), size_t(1), std::strlen(EVENT_HEADER) - 1}) {
+    FakeFileStorage header; CsvStorageSink hs(header);
+    faultNext(header, Op::Append, FileResult::Ok, cut);
+    assert(hs.write(next) == WriteResult::Failed);
+    const auto original = header.bytes("events.csv");
+    if (cut) {
+      assert(hs.write(next) == WriteResult::Failed && hs.recoveryRequired());
+      assert(header.bytes("events.csv") == original);
+    } else complete(hs, next);
+  }
+  for (size_t cut : {size_t(1), csv(next).size() - 3, csv(next).size() - 1}) {
+    FakeFileStorage row; assert(row.setFile("events.csv", EVENT_HEADER));
+    CsvStorageSink rs(row);
+    faultNext(row, Op::Append, FileResult::Ok, cut);
+    assert(rs.write(next) == WriteResult::Failed);
+    const auto original = row.bytes("events.csv");
+    assert(rs.write(next) == WriteResult::Failed && rs.recoveryRequired());
+    assert(row.bytes("events.csv") == original);
+  }
+
+  FakeFileStorage post; CsvStorageSink ps(post);
+  complete(ps, next);
+  faultNext(post, Op::Generation, FileResult::Failed);
+  assert(ps.write(next) == WriteResult::Failed);
+  complete(ps, next);
+  assert(post.bytes("events.csv") == std::string(EVENT_HEADER) + csv(next));
+  Record uncertain; assert(factory.event(uncertain, 9, Event::SmsFailed));
+  post.inject(Op::Generation, post.calls[Op::Generation] + 3, FileResult::Failed);
+  assert(ps.write(uncertain) == WriteResult::Failed); // Post-append token unavailable.
+  const auto ambiguous = post.bytes("events.csv");
+  complete(ps, uncertain);
+  assert(post.bytes("events.csv") == ambiguous);
+}
+
+static void correctionRegressions() {
+  Factory factory("b,\"quoted\""); Record event, temperature;
+  assert(factory.event(event, 0, Event::Boot, "comma, quote \" and\r\nmultiple\nlines"));
+  assert(factory.temperature(temperature, 1, 4, Status::Normal, true));
+  for (const Record& record : {event, temperature}) {
+    const char* path = record.kind == Kind::Event ? "events.csv" : "temperature.csv";
+    const std::string header = record.kind == Kind::Event ? EVENT_HEADER : TEMPERATURE_HEADER;
+    const auto valid = csv(record);
+    for (const std::string suffix : {std::string(","), std::string(",extra")}) {
+      for (bool interior : {false, true}) {
+        for (bool terminated : {false, true}) {
+          if (interior && !terminated) continue;
+          const auto malformed = valid.substr(0, valid.size() - 2) + suffix + (terminated ? "\r\n" : "");
+          const auto original = header + valid + malformed + (interior ? valid : "");
+          FakeFileStorage f; assert(f.setFile(path, original)); CsvStorageSink sink(f, 13);
+          WriteResult result = WriteResult::InProgress;
+          for (unsigned i = 0; result == WriteResult::InProgress && i < 200; ++i) result = sink.write(record);
+          assert(result == WriteResult::Failed && sink.recoveryRequired());
+          assert(f.bytes(path) == original && f.calls[Op::Append] == 0);
+        }
+      }
+    }
+    FakeFileStorage good; assert(good.setFile(path, header + valid));
+    CsvStorageSink validSink(good, 13); complete(validSink, record);
+    assert(good.bytes(path) == header + valid); // Reconcile valid quoted/multiline row once.
+  }
+
+  // Failures at initial token, after-read token, pre-reconciliation token, and initial size.
+  for (Op op : {Op::Generation, Op::Size}) {
+    const unsigned checks = op == Op::Generation ? 3 : 1;
+    for (unsigned call = 1; call <= checks; ++call) {
+      FakeFileStorage f; assert(f.setFile("events.csv", EVENT_HEADER));
+      f.inject(op, call, FileResult::Unavailable); CsvStorageSink sink(f);
+      assert(sink.write(event) == WriteResult::Unavailable);
+      assert(f.bytes("events.csv") == EVENT_HEADER && f.calls[Op::Append] == 0);
+      const auto reads = f.calls[Op::Read];
+      complete(sink, event);
+      assert(f.calls[Op::Read] > reads && sink.recoveries() == 1);
+      assert(f.bytes("events.csv") == std::string(EVENT_HEADER) + csv(event));
+    }
+  }
+  for (Op op : {Op::Generation, Op::Size}) {
+    FakeFileStorage f; CsvStorageSink sink(f);
+    complete(sink, event); // Warm cache so post-write is token call 3 / size call 2.
+    const auto beforeAppend = f.calls[Op::Append];
+    f.inject(op, f.calls[op] + (op == Op::Generation ? 3 : 2), FileResult::Unavailable);
+    Record pending; assert(factory.event(pending, 5, Event::SmsAttempt));
+    Queue<1> queue; assert(queue.push(pending));
+    assert(queue.service(sink) == WriteResult::Unavailable);
+    assert(queue.size() == 1 && queue.health() == Health::Unavailable && queue.recoveries() == 0);
+    assert(f.calls[Op::Append] == beforeAppend + 1);
+    const auto original = f.bytes("events.csv"); const auto reads = f.calls[Op::Read];
+    assert(queue.service(sink) == WriteResult::Accepted);
+    assert(queue.size() == 0 && queue.recoveries() == 1 && sink.recoveries() == 1);
+    assert(f.calls[Op::Read] > reads && f.calls[Op::Append] == beforeAppend + 1);
+    assert(f.bytes("events.csv") == original);
+    assert(original == std::string(EVENT_HEADER) + csv(event) + csv(pending));
+  }
+  struct StuckToken : FakeFileStorage {
+    FileResult generation(uint64_t& token) override {
+      uint64_t actual; const auto result = FakeFileStorage::generation(actual);
+      token = 1; return result;
+    }
+  } stuck;
+  assert(stuck.setFile("events.csv", EVENT_HEADER)); CsvStorageSink tokenSink(stuck);
+  assert(tokenSink.write(event) == WriteResult::Failed && tokenSink.lastError() == StorageError::Continuity);
+}
+
 int main() {
+  correctionRegressions();
+  hardening();
   continuityAndBoundaries();
   normalAndBudget();
   failuresAndRetry();

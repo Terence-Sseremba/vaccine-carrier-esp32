@@ -166,11 +166,12 @@ inline FormatResult formatCsv(const Record& r, char* out, size_t capacity, size_
   return FormatResult::Ok;
 }
 
-enum class WriteResult { Unavailable, Accepted, Failed };
+enum class WriteResult { Unavailable, Accepted, Failed, InProgress };
 class Sink {
  public:
   virtual ~Sink() = default;
   // Accepted means ownership accepted by adapter, not power-loss durability.
+  // InProgress retains the record without changing health or failure counters.
   virtual WriteResult write(const Record&) = 0;
 };
 enum class Health { Unknown, Unavailable, Failed, Healthy };
@@ -203,7 +204,7 @@ template<size_t Capacity> class Queue {
       health_ = Health::Healthy;
       for (size_t i = 1; i < count_; ++i) entries_[i - 1] = entries_[i];
       --count_;
-    } else {
+    } else if (result != WriteResult::InProgress) {
       health_ = result == WriteResult::Failed ? Health::Failed : Health::Unavailable;
       if (result == WriteResult::Failed) ++writeFailures_;
     }

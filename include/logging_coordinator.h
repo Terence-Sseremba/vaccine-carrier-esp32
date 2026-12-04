@@ -136,7 +136,7 @@ template<size_t Capacity = 16> class Coordinator {
     if (result == WriteResult::Accepted) ++accepted_;
     else if (result == WriteResult::Unavailable) ++unavailable_;
     // One health-edge event only; no retry/event storm on repeated failures.
-    if (queue_.health() != before) {
+    if (result != WriteResult::InProgress && queue_.health() != before) {
       if (result != WriteResult::Accepted)
         event(now, Event::StorageFailure, result == WriteResult::Failed ? "write failed" : "unavailable");
       else if (before == Health::Failed || before == Health::Unavailable)
