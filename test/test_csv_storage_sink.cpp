@@ -382,8 +382,26 @@ static void hardening() {
   assert(lease.truncate(0) == FileResult::Failed);
   lease.close(); assert(!lease.setFile("events.csv", "bad"));
   assert(lease.bytes("events.csv") == history);
-  CsvStorageSink exhausted(lease);
-  assert(exhausted.write(next) == WriteResult::Failed);
+  constexpr size_t exhaustionScanBudget = 512;
+  const size_t maxExhaustionCalls = history.size() / exhaustionScanBudget +
+      (history.size() % exhaustionScanBudget != 0);
+  const auto appendCallsBeforeExhaustion = lease.calls[Op::Append];
+  CsvStorageSink exhausted(lease, exhaustionScanBudget);
+  auto exhaustionResult = exhausted.write(next);
+  assert(exhaustionResult == WriteResult::InProgress);
+  assert(lease.bytes("events.csv") == history);
+  assert(lease.calls[Op::Append] == appendCallsBeforeExhaustion);
+  for (size_t call = 1; call < maxExhaustionCalls && exhaustionResult != WriteResult::Failed; ++call) {
+    assert(exhaustionResult == WriteResult::InProgress);
+    exhaustionResult = exhausted.write(next);
+    assert(exhaustionResult == WriteResult::InProgress || exhaustionResult == WriteResult::Failed);
+    assert(lease.bytes("events.csv") == history);
+    if (exhaustionResult == WriteResult::InProgress)
+      assert(lease.calls[Op::Append] == appendCallsBeforeExhaustion);
+  }
+  assert(exhaustionResult == WriteResult::Failed);
+  assert(exhausted.lastOperation() == StorageOperation::Append);
+  assert(lease.calls[Op::Append] == appendCallsBeforeExhaustion + 1);
   assert(lease.bytes("events.csv") == history);
 
   struct LostLease : FakeFileStorage {
