@@ -102,3 +102,55 @@ display states; OLED address and geometry; modem supply voltage during transmit
 bursts; PWRKEY startup; AT communication; SMS submission with a test SIM; and
 continued temperature monitoring through a network outage. Record the exact
 board and breakout models and update this provisional table accordingly.
+
+## VC-007B1 sensor conversion timing (local verification incomplete)
+
+The earlier acquisition loop captured `now` before rediscovery and conversion
+request execution, then reused it as the conversion start. Discovery/request
+time therefore counted toward the nominal 750 ms wait and could permit an early
+read. Simply recording a newer start while still checking the older loop time
+would introduce an unsigned-subtraction underflow hazard.
+
+`include/sensor_conversion_timing.h` now owns only the conversion waiting state.
+Its `start()` invokes the existing asynchronous request, then reads the live
+32-bit clock after the request returns. `takeReady()` reads that clock again and
+consumes readiness once, after unsigned elapsed time reaches 750 ms. Production
+uses this shared gate directly; discovery and 12-bit resolution configuration
+still precede each newly discovered sensor's request. No overlapping request or
+duplicate completion is allowed. The existing two-second scheduling condition,
+fault classification, policies, display layout and hardware configuration remain
+unchanged. No blocking conversion wait was added.
+
+Installed DallasTemperature 4.0.6 `requestTemperatures()` timestamps the command
+after writing it, but unconditionally sets its broadcast result to true and
+ignores the reset result. It does not provide a reliable request-failure signal.
+The conservative post-return clock avoids dependence on this version-specific
+return type. Existing invalid-reading handling remains responsible for faults;
+`begin()` does not reset the asynchronous mode selected during setup.
+
+`test/test_sensor_conversion_timing.cpp` covers normal/exact boundaries, synthetic
+discovery and request delays, first acquisition, fault/fresh recovery, ordinary
+rollover, stale-loop-time avoidance, overlap prevention and one-time completion.
+It uses production's shared gate. Recovery/cadence callers are small host models,
+not execution of Arduino `setup()`/`loop()`. Arithmetic assertions describe why the
+old start would permit the delayed-discovery read at 1750 ms, while the corrected
+gate should wait until 1910 ms. These assertions have not been verified at runtime.
+One additional host-workflow step compiles and runs the timing suite; the six
+existing steps and workflow triggers remain unchanged. No remote run was started.
+
+Local verification on 5 December 2026: all seven host suites compiled with the
+existing GCC 16.2.0 and workflow flags. Windows Application Control blocked
+launches of the timing, logic and SMS-policy executables, corroborated by Code
+Integrity events 3033/3077 and Smart App Control event 3118. The other four suites
+were compiled only after the launch restriction was identified. Apparent zero
+exit codes retained by PowerShell after failed launches are not runtime passes.
+All new regression execution and complete existing-suite verification remain
+blocked; security settings were not changed and blocked binaries were not retried.
+
+The clean PlatformIO 6.2.0 `esp32dev` build compiled and linked successfully in
+102.33 seconds: RAM 28,252 bytes (unchanged), flash 317,968 bytes (+4 versus VC-007A).
+Existing OneWire warnings and the CSV test's range-loop-copy warning remain.
+No implementation commit is permitted until all required host executions pass.
+Physical sensor accuracy, conversion behavior, disconnect/rediscovery and runtime
+responsiveness still require validation with the confirmed hardware. No physical
+upload, sensor test, SMS operation or subsequent milestone was performed.

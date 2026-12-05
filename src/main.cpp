@@ -9,6 +9,7 @@
 #include "sms_policy.h"
 #include "sim800_uart.h"
 #include "logging_coordinator.h"
+#include "sensor_conversion_timing.h"
 #include <esp_random.h>
 #if __has_include("local_sms_config.h")
 #include "local_sms_config.h"
@@ -33,9 +34,7 @@ uint32_t previousStatus = 0;
 float lastTemperature = NAN;
 TempState lastState = TempState::SensorFault;
 bool firstSample = true;
-bool conversionPending = false;
-uint32_t conversionStarted = 0;
-constexpr uint32_t DS18B20_CONVERSION_MS = 750U;
+SensorConversionTiming conversion;
 
 void showStatus(float temp, TempState state) {
   if (!oledPresent) return;
@@ -156,7 +155,7 @@ void loop() {
   const uint32_t priorParserOverflows = smsTransport.parserOverflows();
   if (smsTransport.enabled()) gsmUart.service(smsTransport, now);
 
-  if (!conversionPending && (firstSample || uint32_t(now - previousRead) >= READ_INTERVAL_MS)) {
+  if (!conversion.pending() && (firstSample || uint32_t(now - previousRead) >= READ_INTERVAL_MS)) {
     firstSample = false;
     previousRead = now;
     if (!sensorPresent) {
@@ -165,15 +164,14 @@ void loop() {
       if (sensorPresent) temperatureSensor.setResolution(12);
     }
     if (sensorPresent) {
-      temperatureSensor.requestTemperatures(); // Nonblocking after setup configuration.
-      conversionStarted = now;
-      conversionPending = true;
+      conversion.start(
+          [] { temperatureSensor.requestTemperatures(); }, // Asynchronous after setup.
+          [] { return static_cast<uint32_t>(millis()); });
     } else {
       processSample(NAN, now);
     }
   }
-  if (conversionPending && uint32_t(now - conversionStarted) >= DS18B20_CONVERSION_MS) {
-    conversionPending = false;
+  if (conversion.takeReady([] { return static_cast<uint32_t>(millis()); })) {
     const float temperature = temperatureSensor.getTempCByIndex(0);
     if (classifyTemperature(temperature, TEMP_MIN_C, TEMP_MAX_C) == TempState::SensorFault)
       sensorPresent = false; // Rescan before the next fresh conversion.
