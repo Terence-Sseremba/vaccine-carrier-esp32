@@ -10,6 +10,7 @@
 #include "sim800_uart.h"
 #include "logging_coordinator.h"
 #include "sensor_conversion_timing.h"
+#include "oled_availability.h"
 #include <esp_random.h>
 #if __has_include("local_sms_config.h")
 #include "local_sms_config.h"
@@ -20,7 +21,10 @@
 OneWire oneWire(PIN_ONEWIRE);
 DallasTemperature temperatureSensor(&oneWire);
 Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
-bool oledPresent = false;
+OledAvailability oled;
+bool oledWireReady = false;
+constexpr uint16_t OLED_WIRE_TIMEOUT_MS = 50U; // Preserve the core's default timeout.
+constexpr uint8_t OLED_WIRE_INIT_FAILED = 6U; // Local code, not an endTransmission status.
 bool sensorPresent = false;
 AlertTracker alertTracker;
 SmsPolicyTracker smsTracker;
@@ -37,7 +41,7 @@ bool firstSample = true;
 SensorConversionTiming conversion;
 
 void showStatus(float temp, TempState state) {
-  if (!oledPresent) return;
+  if (!oled.canDraw()) return;
   display.clearDisplay();
   display.setTextColor(SSD1306_WHITE);
   display.setTextSize(1);
@@ -59,6 +63,46 @@ void showStatus(float temp, TempState state) {
   display.setCursor(0, 24);
   display.println(stateText(state));
   display.display();
+}
+
+uint8_t probeOled() {
+  if (!oledWireReady) {
+    oledWireReady = Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+    Wire.setTimeOut(OLED_WIRE_TIMEOUT_MS);
+    if (!oledWireReady) return OLED_WIRE_INIT_FAILED;
+  }
+  // Address-only probe with STOP. Core locks can still wait; this is not a
+  // measured whole-call latency bound, nor evidence of successful rendering.
+  Wire.beginTransmission(OLED_I2C_ADDRESS);
+  return Wire.endTransmission(true);
+}
+
+bool serviceOled() {
+  const bool changed = oled.service(
+      [] { return static_cast<uint32_t>(millis()); }, probeOled,
+      [] { return display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDRESS, false, false); });
+  // Wire is already configured. Repeated begin() reuses the library framebuffer;
+  // SSD1306 command/data transfer errors themselves are not exposed by its API.
+  if (changed) {
+    switch (oled.state()) {
+      case OledAvailability::State::Ready:
+        Serial.println("OLED address ACK; library initialized. Rendering unverified.");
+        break;
+      case OledAvailability::State::InitFailed:
+        Serial.println("OLED library initialization failed after address ACK; retry in 5 s.");
+        break;
+      case OledAvailability::State::Unavailable:
+        if (oled.probeStatus() == OLED_WIRE_INIT_FAILED)
+          Serial.println("OLED unavailable: Wire initialization failed; retry in 5 s.");
+        else {
+          Serial.print("OLED unavailable: I2C probe status="); Serial.print(oled.probeStatus());
+          Serial.println(" (0=ACK, 2=NACK, 4=other error, 5=timeout); retry in 5 s.");
+        }
+        break;
+      case OledAvailability::State::Unknown: break;
+    }
+  }
+  return changed && oled.canDraw();
 }
 
 // Local state-change diagnostics. SMS policy events below are not transmissions.
@@ -100,9 +144,7 @@ void setup() {
       static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()));
   if (!logCoordinator.begin(bootId, static_cast<uint32_t>(millis())))
     Serial.println("LOG initialization rejected.");
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-  oledPresent = display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDRESS);
-  if (!oledPresent) Serial.println("OLED not detected: serial monitor remains usable.");
+  serviceOled(); // No application-level abort on OLED failure; setup continues.
   temperatureSensor.begin();
   temperatureSensor.setWaitForConversion(false);
   sensorPresent = temperatureSensor.getDeviceCount() > 0;
@@ -227,4 +269,7 @@ void loop() {
       Serial.write(reinterpret_cast<const uint8_t*>(logLine), static_cast<size_t>(logLength));
     else Serial.println("LOG diagnostic formatting failed.");
   }
+  // Service display health after monitoring/modem/logging. A recovered display
+  // redraws the latest completed sample; normal sample-driven layout is unchanged.
+  if (serviceOled()) showStatus(lastTemperature, lastState);
 }

@@ -103,7 +103,11 @@ bursts; PWRKEY startup; AT communication; SMS submission with a test SIM; and
 continued temperature monitoring through a network outage. Record the exact
 board and breakout models and update this provisional table accordingly.
 
-## VC-007B1 sensor conversion timing (local verification incomplete)
+## VC-007B1 sensor conversion timing (initial local verification)
+
+The following paragraphs record the first local verification phase. Its Windows
+execution block was real. The later remote verification and merge are recorded
+below; the earlier restriction is not the current acceptance status.
 
 The earlier acquisition loop captured `now` before rediscovery and conversion
 request execution, then reused it as the conversion start. Discovery/request
@@ -154,3 +158,103 @@ No implementation commit is permitted until all required host executions pass.
 Physical sensor accuracy, conversion behavior, disconnect/rediscovery and runtime
 responsiveness still require validation with the confirmed hardware. No physical
 upload, sensor test, SMS operation or subsequent milestone was performed.
+
+### VC-007B1 remote verification and accepted baseline
+
+We later verified all seven suites through GitHub Actions without changing
+Windows security settings. Push run
+[47494705530](https://github.com/Terence-Sseremba/vaccine-carrier-esp32/actions/runs/47494705530)
+passed for candidate `cb0063f8f19f6a35d610400293bfb70f453ce887`.
+Pull-request run
+[47496479440](https://github.com/Terence-Sseremba/vaccine-carrier-esp32/actions/runs/47496479440)
+also passed all seven suites on the synthetic merge of that candidate with the
+previous main. The owner merged PR #8, and local main was safely fast-forwarded
+to `482feaa59c13edb1aaa9498b2413671cbd1b3f22`, tree
+`c45c21dfac58facc103da595d865ce14a299559c`. This is the VC-007B2 baseline.
+The Windows launches did not become successful retroactively. Remote execution
+supplied the missing evidence. Physical sensor validation is still outstanding.
+
+## VC-007B2 OLED availability and failure diagnostics
+
+We previously treated `display.begin()` as device detection. Installed Adafruit
+SSD1306 2.5.17 only reports its own initialization result, including framebuffer
+allocation failure. Its command writes discard Wire acknowledgement results, and
+`display()` returns void and also discards transfer results. Neither API confirms
+that the display is connected or that the panel rendered our screen.
+
+The firmware now begins Wire using our existing pins and checks only the existing
+OLED address with an address-only transaction and STOP. It sets Wire's transfer
+timeout to 50 ms, matching Arduino ESP32 3.3.12's default. `endTransmission(true)`
+returns 0 on ACK, 2 on address NACK, 4 on other errors and 5 on timeout in this core.
+A local diagnostic code 6 means Wire initialization failed; it is not a Wire
+return code. No scan of other addresses, new pin or bus reset is introduced.
+
+We call the display library only after the configured address acknowledges.
+`begin(..., false, false)` leaves Wire configuration with our firmware and does
+not request a reset pin. Our existing display object has no reset pin. Repeated
+initialization reuses the library's existing 512-byte framebuffer when allocated.
+Library initialization failure is reported separately from address failure.
+
+`OledAvailability` in `include/oled_availability.h` shares the state and retry
+policy between firmware and host tests. It starts Unknown and permits drawing
+only in Ready. A failed probe makes it Unavailable. ACK followed by a rejected
+library initialization makes it InitFailed. ACK plus accepted library init makes
+it Ready, meaning only that those checks passed. Ready does not prove rendering.
+
+There is at most one check opportunity every 5000 ms, measured from completion of
+the previous synchronous attempt using unsigned 32-bit uptime. Both healthy
+checks and unavailable retries use this spacing. A healthy ACK does not repeat
+library initialization. After an observed fault, an ACK permits a fresh library
+initialization. Failed initialization is retried at the same spacing. No catch-up
+loop exists. This supports ordinary millis() rollover, provided elapsed time
+between checks does not span a complete 32-bit wrap.
+
+Serial reports the first result, state changes and changed probe failure codes.
+Repeated identical results do not produce repeated application messages. Raw core
+or library diagnostics may still be emitted by those dependencies. We suppress
+drawing while unavailable. Recovery redraws the latest stored temperature/state;
+the existing 128x32 screen content and normal sample-driven refresh stay intact.
+Periodic health service is after sensor, modem and logging processing. OLED
+startup failure has no application-level halt and does not skip other setup.
+
+The check is diagnostic evidence only. Another device at the same address could
+ACK. A failed screen write with continued address ACK is invisible through these
+library APIs. We do not claim transfer verification or restored panel rendering.
+Removal and replacement between checks may go unnoticed. A removal can remain
+undetected until a later check, and writes may fail before then. No reset of the
+ESP32/modem, SDA clock recovery, third-party patch or driver rewrite is attempted.
+
+The application adds no waiting loop. The core passes the finite timeout to its
+transfer/probe driver, but Wire and HAL locks use portMAX_DELAY. Display init and
+refresh each make multiple synchronous calls. A 50 ms transfer timeout is not a
+50 ms bound on an entire init, frame, service call or loop. The current firmware
+has one Wire caller; contention, stuck hardware, scheduler behavior and real
+latency still need physical validation. Monitoring/modem/logging remain reachable
+when calls return, but no measured responsiveness or watchdog guarantee is made.
+
+`test/test_oled_availability.cpp` covers first ACK, missing address, bus-init
+failure, library-init failure after ACK, retry suppression/boundaries, rollover,
+failure/recovery edges, duplicate diagnostics, completion-based spacing and a
+minimal caller using existing classification, alert/SMS policy and logging.
+Its assertions would reject early retries, blind initialization, repeated healthy
+initialization and repeated state notifications. It tests the shared policy;
+the caller models continued operations, not physical Wire/UART/SSD1306 behavior.
+The workflow adds one compile-and-run step and keeps the existing seven steps,
+feature/** push policy, pull_request trigger, runner and permissions unchanged.
+
+Local OLED regression compilation succeeded without warnings using MSYS2 UCRT64
+GCC 16.2.0. Its launch was blocked by Windows Application Control, confirmed by
+Code Integrity events 3033/3077 and Smart App Control event 3118 naming the new
+executable. No assertion execution is claimed. Blocked binaries were not retried,
+and no security setting was changed. Required runtime verification remains open;
+the implementation must remain uncommitted until separately authorized or verified.
+
+All seven existing suites also compiled successfully with the workflow's existing
+flags. They were not launched after the fresh OLED block confirmed the execution
+restriction; their earlier remote passes do not verify this changed firmware.
+The existing CSV range-loop-copy warning remains. The clean PlatformIO 6.2.0
+esp32dev build passed compilation and linking in 129.80 seconds with Espressif32
+8.0.0, Arduino ESP32 3.3.12, SSD1306 2.5.17 and GFX 1.13.0. RAM is 28,268 bytes
+(+16 from VC-007B1); application flash is 318,544 bytes (+576). Existing OneWire
+warnings remain; no new project-source warning was reported. No remote workflow,
+commit, push, PR or physical OLED test was performed for VC-007B2.
