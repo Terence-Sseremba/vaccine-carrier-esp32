@@ -26,6 +26,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_sensor_conversion_timing.cpp -o test_sensor_conversion_timing
           ./test_sensor_conversion_timing
+      - name: Compile and run OLED availability tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_oled_availability.cpp -o test_oled_availability
+          ./test_oled_availability
       - name: Compile and run SIM800L transport tests
         run: |
           g++ -std=c++17 -Iinclude test/test_sim800_transport.cpp -o test_sim800_transport
