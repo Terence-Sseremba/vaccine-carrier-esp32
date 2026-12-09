@@ -46,3 +46,7 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude -Itest test/test_csv_storage_sink.cpp -o test_csv_storage_sink
           ./test_csv_storage_sink
+      - name: Compile and run isolated FatFs backend tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude -Itest src/fatfs_file_storage.cpp src/fatfs_native_io.cpp test/test_fatfs_file_storage.cpp -o test_fatfs_file_storage
+          ./test_fatfs_file_storage

@@ -27,6 +27,7 @@ Last reviewed: 2026-12-08 against main/tree below; no firmware changes in S3.
 | Logging core | [core](../../include/logging_core.h), [tests](../../test/test_logging.cpp) | Routine interval 30 s, finite prioritized queue and fail-closed sequence exhaustion; RAM is volatile |
 | Logging coordinator | [coordinator](../../include/logging_coordinator.h), [tests](../../test/test_logging_coordinator.cpp) | Integrated; production [main](../../src/main.cpp) uses UnavailableSink, not a physical backend |
 | CSV adapter | [adapter](../../include/csv_storage_sink.h), [storage contract](../../include/file_storage.h), [tests](../../test/test_csv_storage_sink.cpp), [fake](../../test/fake_file_storage.h) | Host-tested software module; preserve exclusive lease, continuity tokens, partial-write protection and queue retention; no SD backend |
+| Isolated FatFs prototype | [backend](../../include/fatfs_file_storage.h), [D2 contract/evidence](../FATFS_BACKEND.md), [V1 verification](../FATFS_BACKEND.md#v1-verification-and-fresh-review), [tests](../../test/test_fatfs_file_storage.cpp) | Isolated candidate for owner merge consideration; later exact-candidate nine-suite host CI PASS; native build/link success historically reported with provenance limits; native runtime and physical validation unverified; production remains on UnavailableSink |
 | Sensor timing | [shared gate](../../include/sensor_conversion_timing.h), [tests](../../test/test_sensor_conversion_timing.cpp) | Integrated; REG-SENSOR-001 protects post-request wait and fresh clock |
 | OLED | [shared policy](../../include/oled_availability.h), [tests](../../test/test_oled_availability.cpp) | Integrated; REG-OLED-001 separates ACK/init from rendering |
 | Hardware | [handoff](../SCHEMATIC_HANDOFF.md), [board declarations](../../platformio.ini) | Provisional board/GPIO/power; physical validation NOT PERFORMED for sensor/OLED milestones |
@@ -38,7 +39,7 @@ physical peripheral behavior. Buzzer, Wi-Fi and voice calls remain deferred.
 ## Verification navigation
 
 [Host C++ tests](../../.github/workflows/host-tests.yml) is the command source:
-eight compile-and-run steps, assertions enabled, Ubuntu runner, feature/** push
+nine compile-and-run steps, assertions enabled, Ubuntu runner, feature/** push
 and existing pull_request triggers. [PlatformIO](../../platformio.ini) specifies
 esp32dev/Arduino and existing dependency declarations. Do not install/update tools
 or execute builds merely to answer a documentation question.
@@ -47,6 +48,33 @@ Use PASS, FAIL, BLOCKED, PENDING, NOT PERFORMED, NOT APPLICABLE or NOT VERIFIED 
 evidence scope. Keep original authorization, implementation, software verification,
 formal acceptance, PR creation, merge, later baseline recognition and physical
 validation separate. Integration alone does not prove original approval rationale.
+
+### VC-007D2 verification status
+
+D2/C1 documentation review: 2026-12-09. The S3 baseline and B2 eight-suite history
+above retain their historical scope. The D2 base is
+`90dabf9a5ed5cae03b704564ff30c1b53422092b`; the previously verified candidate is
+`4324795b027d7f7c52b90208407ca4e5f706ae26`.
+
+[FATFS_BACKEND](../FATFS_BACKEND.md#historical-pre-v1-verification) preserves the
+pre-V1 Windows execution block and native verification outstanding at that time.
+Its [superseding V1 evidence](../FATFS_BACKEND.md#v1-verification-and-fresh-review)
+records successful compilation and execution of all nine host suites in exact
+candidate [run 48115658509](https://github.com/Terence-Sseremba/vaccine-carrier-esp32/actions/runs/48115658509),
+job 147652227542. Native esp32dev build success and six-symbol FatFs link resolution
+remain historical reports, supported by retained-artifact inspection with missing
+raw build logs/exact-input manifest and unsuccessful fresh symbol inspection.
+No builds or tests were rerun in the fresh review or C1. Native runtime error
+handling and physical hardware validation remain unverified.
+
+The fresh Codex review found no blocking source defects; it was not independent
+human review. [PR #11](https://github.com/Terence-Sseremba/vaccine-carrier-esp32/pull/11)
+is not recorded as merged. D2 remains pending final owner approval and repository
+synchronization. A future committed candidate needs review and confirmation of
+its applicable CI evidence before merge. Local configuration and ledger concerns
+remain unresolved and separate from firmware correctness; C1 does not investigate
+them. Production stays isolated, with the full hardware and durability limits in
+the V1 evidence section.
 
 ## Existing document drift and deferred migration
 
