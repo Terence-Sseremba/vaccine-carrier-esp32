@@ -1,11 +1,18 @@
 # VC-007D2 isolated FatFs FileStorage prototype
 
-Status: local candidate work, pending owner review. Baseline main is
+Status: isolated candidate for owner merge consideration, pending final owner
+approval and repository synchronization. [PR #11](https://github.com/Terence-Sseremba/vaccine-carrier-esp32/pull/11)
+is not recorded as merged. The [V1 verification and fresh review](#v1-verification-and-fresh-review)
+section supersedes the pre-V1 verification status preserved below. VC-007D2 is
+not fully closed.
+
+Historical implementation baseline: main
 `90dabf9a5ed5cae03b704564ff30c1b53422092b`, tree
-`6d8cbc5c344432ec076c7af80cb8be866d306386`. The owner's VC-007D2 instruction
-accepts D1, authorizes this isolated implementation, host verification, a feature
-branch and a conditional local candidate commit. It prohibits remote operations,
-physical mounting, GPIO assignments and production storage integration.
+`6d8cbc5c344432ec076c7af80cb8be866d306386`. The original owner instruction
+accepted D1 and authorized this isolated implementation, host verification, a
+feature branch and a conditional local candidate commit. At that phase it
+prohibited remote operations, physical mounting, GPIO assignments and production
+storage integration. Later verification evidence is recorded in the V1 section.
 
 ## Boundary and ownership
 
@@ -68,7 +75,10 @@ This resolves late error visibility at the software boundary, conditional on
 correct native statuses and exclusive ownership. It does not establish card
 durability or make a cached f_size result a media-presence proof. The installed
 FatFs R0.15 declarations expose status-returning sync/close; its IDF implementation
-is precompiled, and native target compilation/execution was not performed in D2.
+is precompiled. Native target compilation/execution was not performed in the
+pre-V1 phase; later reported build/link evidence and its limits appear in the
+[V1 section](#v1-verification-and-fresh-review). Native runtime error handling
+remains unverified.
 
 ## Generations, replacement and recovery
 
@@ -139,6 +149,12 @@ each of six native close points through complete CSV publication. Failure at any
 point prevents acceptance. Incarnation is checked before and after operations;
 physical removal without a reported error/change remains outside this evidence.
 
+### Historical pre-V1 verification
+
+The following records the original verification phase and its permissions at that
+time. Later success does not turn these blocked or unperformed executions into
+passes. See the superseding V1 section below for later evidence.
+
 Local verification on 2026-12-08, repository root, feature branch
 feature/vc-007d2-fatfs-backend, baseline above plus this implementation:
 
@@ -191,3 +207,70 @@ The owner permits a local candidate despite documented Windows execution limits;
 it remains a candidate. Next: owner review, then separately authorized completion
 of regression execution and native compile/error propagation checks, followed by
 hardware decisions and later physical validation. Production stays isolated.
+
+## V1 verification and fresh review
+
+This section supersedes the earlier verification status while preserving that
+history. The previously verified candidate is
+`4324795b027d7f7c52b90208407ca4e5f706ae26`, tree
+`ee269afe08327642b0a6db5745c22a52a1aefbcc`, on
+`feature/vc-007d2-fatfs-backend`, based on main
+`90dabf9a5ed5cae03b704564ff30c1b53422092b`.
+
+### Exact-candidate host CI
+
+[GitHub Actions run 48115658509](https://github.com/Terence-Sseremba/vaccine-carrier-esp32/actions/runs/48115658509),
+[job 147652227542](https://github.com/Terence-Sseremba/vaccine-carrier-esp32/actions/runs/48115658509/job/147652227542),
+was a successful push run on 2026-12-08. The fresh Codex review inspected the run,
+job conclusions and raw logs. Checkout explicitly reported the candidate SHA
+above. All nine host suites compiled and executed successfully: logic, SMS policy,
+sensor conversion timing, OLED availability, SIM800 transport, logging core,
+logging coordinator, CSV storage sink and the isolated FatFs backend.
+
+The logs show compiler commands and executable launches under Bash -e, with
+assertions enabled. All seven FatFs assertion groups printed PASS. The existing
+CSV range-loop-copy warning remained non-blocking. These are historical CI
+executions inspected during the fresh review, not new test runs. The host build
+excludes the guarded native binding and cannot establish native runtime behavior.
+
+### Local native evidence and provenance limits
+
+V1 historically reported a successful PlatformIO esp32dev compile/link using the
+installed environment, and a separate relocatable link resolving the binding's
+six external FatFs API symbols: f_open, f_lseek, f_read, f_write, f_sync and f_close.
+These local results were not reproduced by the fresh review.
+
+The fresh review inspected retained native objects, firmware ELF/binary/map and
+the separate native_fatfs_link.o artifact. The map references the binding and
+FatFs linkage. Raw local build logs and an exact-input manifest were unavailable
+in the inspected evidence locations, so retained artifacts alone cannot establish
+the complete build exit status or exact-input provenance. Fresh native symbol
+inspection was unsuccessful: the inspection executable failed with a path/access
+error. The six-symbol resolution therefore remains historical reported evidence,
+not freshly verified symbol-table evidence. Compilation/linking does not verify
+native runtime error handling. No builds or tests were rerun in the fresh review
+or during this C1 documentation-only correction.
+
+### Review outcome and outstanding work
+
+The fresh Codex source review identified no blocking source defects and found
+the isolated backend technically acceptable for owner merge consideration. This
+was a fresh Codex review, not independent human review or final owner acceptance.
+The unresolved local Codex configuration and ledger authentication concerns remain
+separate from firmware source correctness. C1 does not investigate or resolve them.
+
+Production still uses logging::UnavailableSink. No physical SD mounting or logging
+is integrated, and no final hardware or GPIO decisions have been made. Exclusive
+mounted-volume ownership and exclusion of bypass writers remain required. Live
+hot-swapping is unsupported, and RAM queue contents do not survive restart.
+Native runtime error handling, physical storage durability, power-loss behavior,
+media removal detection, latency, runtime memory and watchdog behavior remain
+unverified. This is an educational university prototype, not a certified medical
+device; it is not for protecting real vaccines or making clinical decisions.
+
+C1 changes only documentation in the working tree. PR #11 is not recorded as
+merged, and VC-007D2 remains pending final owner approval and repository
+synchronization. Any future committed candidate must be reviewed and its applicable
+CI evidence confirmed before merge; the historical run above applies to its exact
+candidate. Hardware integration and physical validation require a separately
+approved milestone.
