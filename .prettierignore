@@ -1,0 +1,7 @@
+dist/
+client/dist/
+node_modules/
+data/
+package-lock.json
+stitch_vaccine_carrier_telemetry_dashboard/
+stitch_vaccine_carrier_telemetry_dashboard.zip

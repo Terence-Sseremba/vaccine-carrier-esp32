@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+client/dist/
+server/dist/
+coverage/
+
+# Local environment & runtime database files
+.env
+.env.local
+.env.*.local
+data/*.db
+data/*.db-shm
+data/*.db-wal
+*.sqlite
+*.sqlite3
+
+# Editor / OS metadata
+.DS_Store
+.directory
+.vscode/*
+!.vscode/extensions.json
+*.log
+
+# Local design export archive (reference only)
+stitch_vaccine_carrier_telemetry_dashboard.zip
+stitch_vaccine_carrier_telemetry_dashboard/
