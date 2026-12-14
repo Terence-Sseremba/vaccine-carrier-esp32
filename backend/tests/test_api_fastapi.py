@@ -28,7 +28,8 @@ def client():
         database_path=":memory:",
         ingest_api_key=TEST_KEY,
         admin_api_key=TEST_KEY,
-        cors_origin="*",
+        cors_origin="https://vaccine-carrier.vercel.app/",
+        cors_origin_regex=r"^https://.*\.vercel\.app$",
         stale_threshold_seconds=300,
         simulator_enabled=True,
         auto_seed_on_empty=False,
@@ -43,9 +44,16 @@ def client():
 
 def test_health_and_auth_and_strict_400_validation(client):
     tc, _ = client
-    res = tc.get("/api/v1/health")
+    root = tc.get("/")
+    assert root.status_code == 200
+    assert root.json()["service"] == "vaccine-carrier-api"
+    assert root.headers["x-content-type-options"] == "nosniff"
+    assert root.headers["x-frame-options"] == "DENY"
+
+    res = tc.get("/api/v1/health", headers={"Origin": "https://vaccine-carrier.vercel.app"})
     assert res.status_code == 200
     assert res.json()["status"] == "ok"
+    assert res.headers["access-control-allow-origin"] == "https://vaccine-carrier.vercel.app"
 
     # Missing auth -> 401
     unauth = tc.post("/api/v1/telemetry", json={"device_id": "VC-SIM-01"})

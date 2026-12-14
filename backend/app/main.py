@@ -63,10 +63,19 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origins,
+        allow_origin_regex=cfg.cors_origin_regex,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(
@@ -138,6 +147,17 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 content={"error": "not_found", "message": "Resource not found."},
             )
+    else:
+
+        @app.get("/", include_in_schema=False)
+        def root_info() -> dict:
+            return {
+                "service": "vaccine-carrier-api",
+                "status": "ok",
+                "contract_version": API_CONTRACT_VERSION,
+                "health": "/api/v1/health",
+                "docs": "/docs",
+            }
 
     return app
 

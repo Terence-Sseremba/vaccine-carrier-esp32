@@ -57,6 +57,7 @@ class Settings:
     ingest_api_key: str
     admin_api_key: str
     cors_origin: str
+    cors_origin_regex: str | None
     stale_threshold_seconds: int
     simulator_enabled: bool
     auto_seed_on_empty: bool
@@ -66,7 +67,11 @@ class Settings:
     def cors_origins(self) -> list[str]:
         if self.cors_origin.strip() == "*":
             return ["*"]
-        return [origin.strip() for origin in self.cors_origin.split(",") if origin.strip()]
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.cors_origin.split(",")
+            if origin.strip()
+        ]
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
@@ -93,6 +98,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
 
     admin_api_key = os.environ.get("ADMIN_API_KEY", ingest_api_key).strip() or ingest_api_key
     cors_origin = os.environ.get("CORS_ORIGIN", "http://localhost:5173").strip() or "*"
+    raw_cors_regex = os.environ.get("CORS_ORIGIN_REGEX", "").strip()
+    cors_origin_regex = raw_cors_regex or None
     stale_threshold_seconds = _parse_int(
         os.environ.get("STALE_THRESHOLD_SECONDS"), DEFAULT_STALE_THRESHOLD_SECONDS, minimum=10
     )
@@ -111,6 +118,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         ingest_api_key=ingest_api_key,
         admin_api_key=admin_api_key,
         cors_origin=cors_origin,
+        cors_origin_regex=cors_origin_regex,
         stale_threshold_seconds=stale_threshold_seconds,
         simulator_enabled=simulator_enabled,
         auto_seed_on_empty=auto_seed_on_empty,

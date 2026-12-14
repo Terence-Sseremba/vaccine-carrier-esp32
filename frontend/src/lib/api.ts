@@ -7,6 +7,12 @@ import type {
   TelemetryIngestPayload,
 } from '../../../shared/src/index.js';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
+
+export function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
+}
+
 export interface HealthResponse {
   status: string;
   contract_version: string;
@@ -28,7 +34,7 @@ export interface ApiSubmissionResult {
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
-  const res = await fetch('/api/v1/health');
+  const res = await fetch(apiUrl('/api/v1/health'));
   if (!res.ok) {
     throw new Error(`Health check failed (HTTP ${res.status})`);
   }
@@ -39,7 +45,7 @@ export async function fetchDevices(): Promise<{
   items: DeviceStatusSummary[];
   server_time: string;
 }> {
-  const res = await fetch('/api/v1/devices');
+  const res = await fetch(apiUrl('/api/v1/devices'));
   if (!res.ok) {
     throw new Error(`Failed to fetch devices (HTTP ${res.status})`);
   }
@@ -63,7 +69,7 @@ export async function fetchReadings(params: {
   if (params.sort) qs.set('sort', params.sort);
   qs.set('limit', String(params.limit ?? 100));
 
-  const res = await fetch(`/api/v1/readings?${qs.toString()}`);
+  const res = await fetch(apiUrl(`/api/v1/readings?${qs.toString()}`));
   if (!res.ok) {
     throw new Error(`Failed to fetch readings (HTTP ${res.status})`);
   }
@@ -82,7 +88,7 @@ export async function fetchEvents(params: {
   if (params.sort) qs.set('sort', params.sort);
   qs.set('limit', String(params.limit ?? 100));
 
-  const res = await fetch(`/api/v1/events?${qs.toString()}`);
+  const res = await fetch(apiUrl(`/api/v1/events?${qs.toString()}`));
   if (!res.ok) {
     throw new Error(`Failed to fetch events (HTTP ${res.status})`);
   }
@@ -100,7 +106,7 @@ export async function submitTelemetry(
     headers['X-API-Key'] = apiKey.trim();
   }
 
-  const res = await fetch('/api/v1/telemetry', {
+  const res = await fetch(apiUrl('/api/v1/telemetry'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -121,7 +127,7 @@ export async function triggerStaleSimulation(
     headers['X-API-Key'] = apiKey.trim();
   }
 
-  const res = await fetch('/api/v1/simulator/stale', {
+  const res = await fetch(apiUrl('/api/v1/simulator/stale'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ device_id: deviceId, minutes_ago: minutesAgo }),
@@ -140,7 +146,7 @@ export async function triggerSeedSimulation(
     headers['X-API-Key'] = apiKey.trim();
   }
 
-  const res = await fetch('/api/v1/simulator/seed', {
+  const res = await fetch(apiUrl('/api/v1/simulator/seed'), {
     method: 'POST',
     headers,
   });
@@ -159,7 +165,7 @@ export async function triggerResetSimulation(
     headers['X-API-Key'] = apiKey.trim();
   }
 
-  const res = await fetch('/api/v1/simulator/reset', {
+  const res = await fetch(apiUrl('/api/v1/simulator/reset'), {
     method: 'POST',
     headers,
     body: JSON.stringify(deviceId ? { device_id: deviceId } : {}),

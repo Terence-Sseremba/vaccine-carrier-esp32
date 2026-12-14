@@ -93,7 +93,9 @@ On first start in `development` mode with an empty database, the server seeds cl
 npm run seed
 ```
 
-### Production Build & Run
+### Production Build & Deployment
+
+- **Deployment Guide (Vercel + Render):** See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — ready-to-use [`vercel.json`](vercel.json) (frontend) and [`render.yaml`](render.yaml) (FastAPI backend Blueprint) are included at the repository root.
 
 ```bash
 npm run build
