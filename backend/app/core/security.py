@@ -42,7 +42,7 @@ def compute_hmac_signature(hmac_secret: str, payload_bytes: bytes, nonce: str = 
     ESP32 devices can compute the exact same signature with built-in mbedTLS
     (`mbedtls_md_hmac` with SHA-256) before sending HTTPS POST /api/v1/telemetry.
     """
-    message = f"{nonce}.".encode("utf-8") + payload_bytes if nonce else payload_bytes
+    message = f"{nonce}.".encode() + payload_bytes if nonce else payload_bytes
     return hmac.new(hmac_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
@@ -99,7 +99,7 @@ def verify_ssh_ed25519_signature(
         pub_key = load_ssh_public_key(ssh_public_key_line.encode("utf-8"))
         if not isinstance(pub_key, Ed25519PublicKey):
             return False
-        message = f"{nonce}.".encode("utf-8") + payload_bytes if nonce else payload_bytes
+        message = f"{nonce}.".encode() + payload_bytes if nonce else payload_bytes
         pub_key.verify(sig_bytes, message)
         return True
     except Exception:

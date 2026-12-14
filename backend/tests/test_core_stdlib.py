@@ -133,7 +133,7 @@ class TestDeviceKeyAndSshPublicKeyAuth(unittest.TestCase):
         raw_key = generate_device_api_key()
         hmac_secret = generate_hmac_secret()
 
-        # Construct a synthetic structurally valid ssh-ed25519 public key blob (type + 32-byte pubkey)
+        # Construct a synthetic structurally valid ssh-ed25519 public key blob (type + 32 bytes)
         blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + (b"\x11" * 32)
         ssh_pub = f"ssh-ed25519 {base64.b64encode(blob).decode('ascii')} vc-esp32-01"
         validated = validate_ssh_ed25519_public_key(ssh_pub)

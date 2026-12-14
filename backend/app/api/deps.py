@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from backend.app.core.config import Settings
@@ -40,8 +41,8 @@ async def require_ingest_auth(
     """Authenticate an ESP32 device or Milestone 1 simulator client.
 
     Supported methods:
-      1. Signed request (`X-Device-Id` + `X-Device-Signature` via HMAC-SHA256 or Ed25519 SSH public key)
-      2. Per-device API key (`X-API-Key` or `Authorization: Bearer`) matched by SHA-256 hash in SQLite
+      1. Signed request (`X-Device-Id` + `X-Device-Signature` via HMAC-SHA256 or Ed25519)
+      2. Per-device API key (`X-API-Key` or `Authorization: Bearer`, SHA-256 hashed in SQLite)
       3. Shared prototype `INGEST_API_KEY` (`X-API-Key` or `Authorization: Bearer`)
     """
     if x_device_id and x_device_signature:

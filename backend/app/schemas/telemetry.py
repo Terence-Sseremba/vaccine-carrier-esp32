@@ -100,7 +100,8 @@ class FirmwareCsvIngestPayload(BaseModel):
     def _validate_device_id(cls, value: str) -> str:
         if not IDENTIFIER_RE.match(value):
             raise ValueError(
-                "device_id must be 3-64 characters using only letters, numbers, hyphens, or underscores"
+                "device_id must be 3-64 characters using only letters, numbers, "
+                "hyphens, or underscores"
             )
         return value
 

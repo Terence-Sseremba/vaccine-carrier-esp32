@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -16,7 +16,7 @@ from backend.app.db.store import TelemetryStore
 
 
 def _default_clock_ms() -> int:
-    return int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+    return int(datetime.now(tz=UTC).timestamp() * 1000)
 
 
 def create_app(
@@ -34,7 +34,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if cfg.auto_seed_on_empty and cfg.simulator_enabled and telemetry_store.count_all_readings() == 0:
+        if (
+            cfg.auto_seed_on_empty
+            and cfg.simulator_enabled
+            and telemetry_store.count_all_readings() == 0
+        ):
             telemetry_store.seed_simulated_fixtures(now_ms=(clock or _default_clock_ms)())
         try:
             yield

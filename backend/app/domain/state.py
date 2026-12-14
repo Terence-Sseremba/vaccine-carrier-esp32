@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from backend.app.core.config import (
     DEFAULT_STALE_THRESHOLD_SECONDS,
@@ -19,9 +19,9 @@ DS18B20_POWERON_SENTINEL_C = 85.0
 
 def utc_now_iso(now_ms: int | None = None) -> str:
     dt = (
-        datetime.fromtimestamp(now_ms / 1000.0, tz=timezone.utc)
+        datetime.fromtimestamp(now_ms / 1000.0, tz=UTC)
         if now_ms is not None
-        else datetime.now(tz=timezone.utc)
+        else datetime.now(tz=UTC)
     )
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -33,7 +33,7 @@ def parse_iso_to_ms(iso_str: str) -> int | None:
             cleaned = cleaned[:-1] + "+00:00"
         dt = datetime.fromisoformat(cleaned)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=UTC)
         return int(dt.timestamp() * 1000)
     except ValueError:
         return None
@@ -51,7 +51,7 @@ def normalize_reading_temperature(
     raw_temperature_c: float | None,
     data_source: str,
 ) -> tuple[bool, float | None, float | None]:
-    """Normalize sensor reading, honoring firmware/include/logic.h fault rules for physical devices."""
+    """Normalize sensor reading, honoring firmware/include/logic.h fault rules for devices."""
     if not sensor_valid or temperature_c is None or not math.isfinite(temperature_c):
         fallback_raw = raw_temperature_c if raw_temperature_c is not None else temperature_c
         if fallback_raw is not None and not math.isfinite(fallback_raw):
@@ -101,7 +101,7 @@ def evaluate_operational_state(
         return OperationalEvaluation(operational_state="stale", is_stale=True, age_seconds=None)
 
     current_ms = (
-        now_ms if now_ms is not None else int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+        now_ms if now_ms is not None else int(datetime.now(tz=UTC).timestamp() * 1000)
     )
     age_seconds = max(0, (current_ms - received_ms) // 1000)
     is_stale = age_seconds > stale_threshold_seconds

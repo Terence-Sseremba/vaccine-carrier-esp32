@@ -94,7 +94,10 @@ def parse_firmware_temperature_csv(device_id: str, csv_text: str) -> list[Parsed
                     "raw_temperature_c": temperature_c if not sensor_valid else None,
                     "event_type": STATUS_TO_EVENT_TYPE[status_upper],
                     "data_source": "device",
-                    "notes": f"Ingested from ESP32 CSV log (uptime_ms={uptime_ms}, status={status_upper})",
+                    "notes": (
+                        f"Ingested from ESP32 CSV log "
+                        f"(uptime_ms={uptime_ms}, status={status_upper})"
+                    ),
                 },
             )
         )

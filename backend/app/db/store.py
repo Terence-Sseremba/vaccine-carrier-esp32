@@ -189,12 +189,15 @@ class TelemetryStore:
             self._conn.execute(
                 """
                 INSERT INTO device_credentials (
-                  device_id, api_key_hash, hmac_secret, ssh_public_key, label, is_active, created_at, rotated_at
+                  device_id, api_key_hash, hmac_secret, ssh_public_key,
+                  label, is_active, created_at, rotated_at
                 ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                   api_key_hash = excluded.api_key_hash,
                   hmac_secret = COALESCE(excluded.hmac_secret, device_credentials.hmac_secret),
-                  ssh_public_key = COALESCE(excluded.ssh_public_key, device_credentials.ssh_public_key),
+                  ssh_public_key = COALESCE(
+                    excluded.ssh_public_key, device_credentials.ssh_public_key
+                  ),
                   label = COALESCE(excluded.label, device_credentials.label),
                   is_active = 1,
                   rotated_at = excluded.rotated_at
@@ -301,11 +304,14 @@ class TelemetryStore:
                 self._conn.execute("BEGIN IMMEDIATE")
                 self._conn.execute(
                     """
-                    INSERT INTO devices (device_id, display_name, data_source, created_at, last_received_at)
+                    INSERT INTO devices (
+                      device_id, display_name, data_source, created_at, last_received_at
+                    )
                     VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT(device_id) DO UPDATE SET
                       last_received_at = CASE
-                        WHEN devices.last_received_at IS NULL OR excluded.last_received_at >= devices.last_received_at
+                        WHEN devices.last_received_at IS NULL
+                          OR excluded.last_received_at >= devices.last_received_at
                         THEN excluded.last_received_at
                         ELSE devices.last_received_at
                       END
@@ -465,7 +471,9 @@ class TelemetryStore:
                     "severity": "critical",
                     "previous_state": prev_state,
                     "new_state": "invalid_sensor",
-                    "message": f"Invalid sensor reading detected on {reading['device_id']}.{raw_note}",
+                    "message": (
+                        f"Invalid sensor reading detected on {reading['device_id']}.{raw_note}"
+                    ),
                 }
             )
         elif state == "low_alert" and prev_state != "low_alert":
@@ -774,7 +782,9 @@ class TelemetryStore:
                       device_id, reading_id, boot_session_id, sequence_number,
                       event_type, severity, previous_state, new_state,
                       message, data_source, is_simulated, created_at
-                    ) VALUES (?, ?, ?, ?, 'stale_detected', 'warning', ?, 'stale', ?, 'simulated', 1, ?)
+                    ) VALUES (
+                      ?, ?, ?, ?, 'stale_detected', 'warning', ?, 'stale', ?, 'simulated', 1, ?
+                    )
                     """,
                     (
                         device_id,
@@ -784,7 +794,8 @@ class TelemetryStore:
                         latest_row["reading_state"],
                         (
                             f"Simulated connectivity loss: last packet aged to {minutes_ago}m ago "
-                            f"(exceeds {round(self.stale_threshold_seconds / 60)}m freshness threshold)."
+                            f"(exceeds {round(self.stale_threshold_seconds / 60)}m "
+                            "freshness threshold)."
                         ),
                         now_iso,
                     ),

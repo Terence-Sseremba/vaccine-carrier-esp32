@@ -2,13 +2,15 @@
 """Provision per-device ESP32 credentials (API key, HMAC secret, optional Ed25519 SSH public key).
 
 Usage:
-  python3 backend/scripts/provision_device_key.py --device-id VC-ESP32-01 --label "Field Carrier #1"
-  python3 backend/scripts/provision_device_key.py --device-id VC-ESP32-01 --generate-ed25519-dir ./data/device-keys
-  python3 backend/scripts/provision_device_key.py --device-id VC-ESP32-01 --ssh-pub-key ~/.ssh/esp32_01.pub
+  python3 backend/scripts/provision_device_key.py --device-id VC-ESP32-01 --label "Carrier #1"
+  python3 backend/scripts/provision_device_key.py \\
+    --device-id VC-ESP32-01 --generate-ed25519-dir ./data/device-keys
+  python3 backend/scripts/provision_device_key.py \\
+    --device-id VC-ESP32-01 --ssh-pub-key ~/.ssh/esp32_01.pub
 
 Security notes:
   - Only the SHA-256 hash of the API key and the *public* Ed25519 key are stored in SQLite.
-  - Generated local files (`local_backend_config.h` and any Ed25519 private keys) must stay Git-ignored.
+  - Keep generated local files (`local_backend_config.h` and Ed25519 private keys) Git-ignored.
 """
 
 from __future__ import annotations
@@ -101,7 +103,10 @@ def main() -> None:
         "--generate-ed25519-dir",
         type=Path,
         default=None,
-        help="Optional Git-ignored directory (e.g. ./data/device-keys) to generate a new Ed25519 keypair",
+        help=(
+            "Optional Git-ignored directory (e.g. ./data/device-keys) "
+            "to generate a new Ed25519 keypair"
+        ),
     )
     parser.add_argument(
         "--write-header",

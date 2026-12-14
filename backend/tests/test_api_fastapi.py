@@ -127,3 +127,112 @@ def test_per_device_provisioning_hmac_and_binding(client):
     assert signed.json()["reading"]["reading_state"] == "invalid_sensor"
     assert signed.json()["reading"]["sensor_valid"] is False
     assert signed.json()["reading"]["raw_temperature_c"] == 85.0
+
+
+def test_ed25519_ssh_public_key_firmware_csv_batch_and_simulator(client):
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    tc, _ = client
+
+    # Generate an ephemeral Ed25519 keypair in memory (never written to disk or repo)
+    priv_key = Ed25519PrivateKey.generate()
+    ssh_pub = (
+        priv_key.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.OpenSSH,
+            format=serialization.PublicFormat.OpenSSH,
+        )
+        .decode("ascii")
+        + " vc-esp32-ed25519"
+    )
+
+    prov = tc.post(
+        "/api/v1/devices/VC-ESP32-ED/credentials",
+        headers={"X-API-Key": TEST_KEY},
+        json={"label": "Ed25519 Carrier", "enable_hmac": False, "ssh_public_key": ssh_pub},
+    )
+    assert prov.status_code == 201
+    assert prov.json()["credential"]["has_ssh_public_key"] is True
+
+    csv_body = json.dumps(
+        {
+            "device_id": "VC-ESP32-ED",
+            "csv_text": (
+                "boot_id,sequence,uptime_ms,temperature_c,status,valid\r\n"
+                '"boot-abcdef01-23456789",1,30000,4.50,NORMAL,1\r\n'
+                '"boot-abcdef01-23456789",2,60000,9.10,HIGH,1\r\n'
+            ),
+        }
+    ).encode()
+    sig_b64 = base64.b64encode(priv_key.sign(b"n1." + csv_body)).decode("ascii")
+
+    res = tc.post(
+        "/api/v1/firmware/csv",
+        content=csv_body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Device-Id": "VC-ESP32-ED",
+            "X-Device-Nonce": "n1",
+            "X-Device-Signature": f"ed25519={sig_b64}",
+        },
+    )
+    assert res.status_code == 201
+    assert res.json()["accepted"] == 2
+
+    # Batch upload + idempotency
+    batch_res = tc.post(
+        "/api/v1/telemetry/batch",
+        headers={"X-API-Key": TEST_KEY},
+        json={
+            "records": [
+                {
+                    "device_id": "VC-ESP32-ED",
+                    "boot_session_id": "boot-abcdef01-23456789",
+                    "sequence_number": 2,
+                    "device_uptime_seconds": 60,
+                    "sensor_valid": True,
+                    "temperature_c": 9.1,
+                    "event_type": "alert_high",
+                    "data_source": "device",
+                },
+                {
+                    "device_id": "VC-ESP32-ED",
+                    "boot_session_id": "boot-abcdef01-23456789",
+                    "sequence_number": 3,
+                    "device_uptime_seconds": 90,
+                    "sensor_valid": True,
+                    "temperature_c": 5.0,
+                    "event_type": "recovery",
+                    "data_source": "device",
+                },
+            ]
+        },
+    )
+    assert batch_res.status_code == 201
+    assert batch_res.json()["duplicates"] == 1
+    assert batch_res.json()["accepted"] == 1
+
+    # Devices, readings, events & simulator flow
+    seed = tc.post("/api/v1/simulator/seed", headers={"X-API-Key": TEST_KEY})
+    assert seed.status_code == 201
+    devices = tc.get("/api/v1/devices")
+    assert devices.status_code == 200
+    assert devices.json()["total"] >= 3
+    stale = tc.post(
+        "/api/v1/simulator/stale",
+        headers={"X-API-Key": TEST_KEY},
+        json={"device_id": "VC-SIM-01", "minutes_ago": 18},
+    )
+    assert stale.status_code == 200
+    assert stale.json()["device"]["operational_state"] == "stale"
+    reset = tc.post(
+        "/api/v1/simulator/reset",
+        headers={"X-API-Key": TEST_KEY},
+        json={"device_id": "VC-SIM-01"},
+    )
+    assert reset.status_code == 200
+    assert reset.json()["deleted_readings"] > 0
+

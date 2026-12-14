@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.app.api.deps import get_now_ms, get_store, require_admin_auth
@@ -85,7 +86,10 @@ def register_or_rotate_device_credential(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "error": "validation_error",
-                "message": "device_id must be 3-64 characters using letters, numbers, hyphens, or underscores.",
+                "message": (
+                    "device_id must be 3-64 characters using letters, numbers, "
+                    "hyphens, or underscores."
+                ),
             },
         )
 
