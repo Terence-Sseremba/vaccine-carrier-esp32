@@ -384,15 +384,15 @@ export function createApp({ store, config, now = () => Date.now() }: CreateAppOp
   });
 
   // Serve built frontend bundle in production/combined builds when present
-  const clientDistDir = path.resolve(process.cwd(), 'client/dist');
-  if (fs.existsSync(clientDistDir)) {
-    app.use(express.static(clientDistDir));
+  const frontendDistDir = path.resolve(process.cwd(), 'frontend/dist');
+  if (fs.existsSync(frontendDistDir)) {
+    app.use(express.static(frontendDistDir));
     app.get('*', (req: Request, res: Response, next: NextFunction) => {
       if (req.path.startsWith('/api/')) {
         next();
         return;
       }
-      res.sendFile(path.join(clientDistDir, 'index.html'));
+      res.sendFile(path.join(frontendDistDir, 'index.html'));
     });
   }
 

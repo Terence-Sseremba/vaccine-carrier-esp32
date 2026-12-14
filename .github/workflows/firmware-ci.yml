@@ -1,0 +1,57 @@
+name: Firmware Host C++ Tests
+
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+      - 'feat/**'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run VC-002 logic tests
+        run: |
+          g++ -std=c++17 -Iinclude test/test_logic.cpp -o test_logic
+          ./test_logic
+      - name: Compile and run SMS policy tests
+        run: |
+          g++ -std=c++17 -Iinclude test/test_sms_policy.cpp -o test_sms_policy
+          ./test_sms_policy
+      - name: Compile and run sensor conversion timing tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_sensor_conversion_timing.cpp -o test_sensor_conversion_timing
+          ./test_sensor_conversion_timing
+      - name: Compile and run OLED availability tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_oled_availability.cpp -o test_oled_availability
+          ./test_oled_availability
+      - name: Compile and run SIM800L transport tests
+        run: |
+          g++ -std=c++17 -Iinclude test/test_sim800_transport.cpp -o test_sim800_transport
+          ./test_sim800_transport
+      - name: Compile and run logging core tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_logging.cpp -o test_logging
+          ./test_logging
+      - name: Compile and run logging coordinator tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude test/test_logging_coordinator.cpp -o test_logging_coordinator
+          ./test_logging_coordinator
+      - name: Compile and run CSV storage adapter tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude -Itest test/test_csv_storage_sink.cpp -o test_csv_storage_sink
+          ./test_csv_storage_sink
+      - name: Compile and run isolated FatFs backend tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Iinclude -Itest src/fatfs_file_storage.cpp src/fatfs_native_io.cpp test/test_fatfs_file_storage.cpp -o test_fatfs_file_storage
+          ./test_fatfs_file_storage

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { HeroStatusSection } from '../../client/src/components/HeroStatusSection';
+import { HeroStatusSection } from '../../frontend/src/components/HeroStatusSection';
 import type { DeviceStatusSummary, StoredReading } from '../../shared/src/index.js';
 
 const NOW_MS = Date.parse('2026-12-11T09:24:12.000Z');

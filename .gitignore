@@ -3,8 +3,8 @@ node_modules/
 
 # Build outputs
 dist/
-client/dist/
-server/dist/
+frontend/dist/
+backend/dist/
 coverage/
 
 # Local environment & runtime database files
@@ -27,3 +27,8 @@ data/*.db-wal
 # Local design export archive (reference only)
 stitch_vaccine_carrier_telemetry_dashboard.zip
 stitch_vaccine_carrier_telemetry_dashboard/
+
+# Firmware (PlatformIO / C++)
+firmware/.pio/
+firmware/include/local_sms_config.h
+firmware/test_*

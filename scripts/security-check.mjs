@@ -5,11 +5,13 @@ const ROOT = process.cwd();
 const IGNORED_DIRS = new Set([
   'node_modules',
   '.git',
+  '.pio',
   'dist',
   'data',
   'coverage',
   'stitch_vaccine_carrier_telemetry_dashboard',
 ]);
+const IGNORED_REL_PREFIXES = ['firmware/test/', 'firmware\\test\\'];
 const IGNORED_FILES = new Set([
   'package-lock.json',
   'stitch_vaccine_carrier_telemetry_dashboard.zip',
@@ -47,6 +49,10 @@ function walk(dir) {
       if (process.env.CI === 'true') {
         findings.push(`${relPath}: forbidden environment file present in CI workspace`);
       }
+      continue;
+    }
+
+    if (IGNORED_REL_PREFIXES.some((prefix) => relPath.startsWith(prefix))) {
       continue;
     }
 

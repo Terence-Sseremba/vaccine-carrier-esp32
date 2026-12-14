@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { TelemetryStore } from '../../server/src/db.js';
+import { TelemetryStore } from '../../backend/src/db.js';
 import { buildScenarioPayload } from '../../shared/src/index.js';
 
 describe('TelemetryStore SQLite persistence', () => {

@@ -47,7 +47,7 @@ jobs:
       - name: Lint check (ESLint)
         run: npm run lint
 
-      - name: TypeScript typecheck (server, shared, client)
+      - name: TypeScript typecheck (backend, shared, frontend)
         run: npm run typecheck
 
       - name: Run unit, schema, SQLite database, API & UI tests

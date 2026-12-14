@@ -1,8 +1,8 @@
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createApp } from '../../server/src/app.js';
-import type { AppConfig } from '../../server/src/config.js';
-import { TelemetryStore } from '../../server/src/db.js';
+import { createApp } from '../../backend/src/app.js';
+import type { AppConfig } from '../../backend/src/config.js';
+import { TelemetryStore } from '../../backend/src/db.js';
 import { buildScenarioPayload } from '../../shared/src/index.js';
 
 const TEST_API_KEY = 'test-suite-ingest-key-vc-web-001';

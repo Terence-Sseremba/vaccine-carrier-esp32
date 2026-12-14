@@ -1,5 +1,6 @@
 dist/
-client/dist/
+frontend/dist/
+firmware/
 node_modules/
 data/
 package-lock.json

@@ -4,8 +4,9 @@
 
 ## Affected Areas
 
-- [ ] Frontend (`client/`)
-- [ ] Backend API (`server/`)
+- [ ] Frontend (`frontend/`)
+- [ ] Backend API (`backend/`)
+- [ ] Firmware (`firmware/`)
 - [ ] Shared contract / state logic (`shared/`)
 - [ ] Tests (`tests/`)
 - [ ] CI / Tooling (`.github/`, `scripts/`)
@@ -37,4 +38,4 @@ npm run build
 ## Known Limitations & Scope Notes
 
 - Prototype uses simulated device data only (`data_source: "simulated"`).
-- Does **not** replace local OLED, GSM/SMS, or SD-card alerts and does **not** alter `vaccine-carrier-esp32`.
+- Does **not** replace local OLED, GSM/SMS, or SD-card alerts.

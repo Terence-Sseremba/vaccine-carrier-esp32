@@ -8,6 +8,6 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["client/src/**/*.ts", "client/src/**/*.tsx", "shared/src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "server"]
+  "include": ["frontend/src/**/*.ts", "frontend/src/**/*.tsx", "shared/src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "backend", "firmware"]
 }

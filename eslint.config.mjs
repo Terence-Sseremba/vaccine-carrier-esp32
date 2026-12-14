@@ -7,7 +7,8 @@ export default tseslint.config(
   {
     ignores: [
       'dist/**',
-      'client/dist/**',
+      'frontend/dist/**',
+      'firmware/**',
       'node_modules/**',
       'data/**',
       'stitch_vaccine_carrier_telemetry_dashboard/**',
@@ -16,7 +17,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['client/src/**/*.{ts,tsx}', 'tests/client/**/*.{ts,tsx}'],
+    files: ['frontend/src/**/*.{ts,tsx}', 'tests/frontend/**/*.{ts,tsx}'],
     languageOptions: {
       globals: {
         ...globals.browser,
@@ -31,10 +32,10 @@ export default tseslint.config(
   },
   {
     files: [
-      'server/src/**/*.ts',
+      'backend/src/**/*.ts',
       'shared/src/**/*.ts',
       'scripts/**/*.{ts,mjs}',
-      'tests/server/**/*.ts',
+      'tests/backend/**/*.ts',
     ],
     languageOptions: {
       globals: {

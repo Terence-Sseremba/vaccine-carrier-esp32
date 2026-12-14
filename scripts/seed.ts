@@ -1,5 +1,5 @@
-import { loadConfig } from '../server/src/config.js';
-import { TelemetryStore } from '../server/src/db.js';
+import { loadConfig } from '../backend/src/config.js';
+import { TelemetryStore } from '../backend/src/db.js';
 
 const config = loadConfig();
 const store = new TelemetryStore(config.databasePath, config.staleThresholdSeconds);

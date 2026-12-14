@@ -30,21 +30,31 @@
 
 ```text
 .
-├── client/                  # React + Vite + Tailwind responsive dashboard
+├── frontend/                     # React + Vite + Tailwind responsive dashboard
 │   └── src/
-│       ├── components/      # HeroStatusSection, TemperatureTrendChart, HistoryEventsSection, SimulatorDrawer
-│       └── lib/api.ts       # Typed /api/v1 client
-├── server/                  # Express API, auth middleware, SQLite TelemetryStore
+│       ├── components/           # HeroStatusSection, TemperatureTrendChart, HistoryEventsSection, SimulatorDrawer
+│       └── lib/api.ts            # Typed /api/v1 client
+├── backend/                      # Express API, auth middleware, SQLite TelemetryStore
 │   └── src/
-│       ├── app.ts           # Express app factory (shared with integration tests)
-│       ├── config.ts        # Environment config loader
-│       ├── db.ts            # SQLite schema, persistence, filtering, event derivation
+│       ├── app.ts                # Express app factory (shared with integration tests)
+│       ├── config.ts             # Environment config loader
+│       ├── db.ts                 # SQLite schema, persistence, filtering, event derivation
 │       └── middleware/auth.ts
-├── shared/                  # Shared API contract schemas, 5-state evaluator, simulator fixtures
-├── scripts/                 # CLI seed, simulator runner, secret hygiene check
-├── tests/                   # Server unit/DB/API tests & client UI state tests
-├── docs/api-contract-v1.md  # Draft versioned API contract for pre-firmware review
-└── .github/workflows/web-ci.yml
+├── firmware/                     # ESP32 PlatformIO firmware, headers, C++17 host tests & hardware docs
+│   ├── platformio.ini            # PlatformIO ESP32 project configuration
+│   ├── include/                  # Config, logic, SMS policy/transport, logging, OLED & storage headers
+│   ├── src/                      # ESP32 firmware entry point & storage/UART drivers
+│   ├── test/                     # Standalone C++17 host-side unit/regression tests
+│   └── docs/                     # Firmware engineering decisions, milestones & schematic handoff
+├── shared/                       # Shared API contract schemas, 5-state evaluator, simulator fixtures
+├── scripts/                      # CLI seed, simulator runner, secret hygiene check
+├── tests/                        # Web automated tests (backend unit/DB/API & frontend UI tests)
+│   ├── frontend/
+│   └── backend/
+├── docs/api-contract-v1.md       # Draft versioned API contract for pre-firmware review
+└── .github/workflows/
+    ├── web-ci.yml                # Web lint, typecheck, security, tests & build CI
+    └── firmware-ci.yml           # Firmware host C++17 test suite CI
 ```
 
 ---
@@ -149,12 +159,12 @@ curl -i -X POST http://localhost:4000/api/v1/telemetry \
 npm run security:check  # Scans source for accidental secrets, private keys, or phone numbers
 npm run format:check    # Prettier formatting verification
 npm run lint            # ESLint static checks
-npm run typecheck       # Strict TypeScript compilation checks (server + shared + client)
+npm run typecheck       # Strict TypeScript compilation checks (backend + shared + frontend)
 npm test                # Vitest unit, Zod schema, SQLite persistence, Supertest API, and React UI tests
-npm run build           # Production server compile + Vite frontend bundle
+npm run build           # Production backend compile + Vite frontend bundle
 ```
 
-GitHub Actions workflow [`.github/workflows/web-ci.yml`](.github/workflows/web-ci.yml) runs all checks automatically on pull requests to `main` and pushes to `main` without real ESP32 hardware, production credentials, or paid services.
+GitHub Actions workflows [`.github/workflows/web-ci.yml`](.github/workflows/web-ci.yml) and [`.github/workflows/firmware-ci.yml`](.github/workflows/firmware-ci.yml) verify the web stack and the ESP32 host C++17 test suite automatically without real ESP32 hardware, production credentials, or paid services. See [`firmware/README.md`](firmware/README.md) for PlatformIO and standalone C++ test instructions.
 
 ---
 
