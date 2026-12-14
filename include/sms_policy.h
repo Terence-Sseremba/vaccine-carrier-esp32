@@ -13,6 +13,7 @@ struct SmsEvent {
   uint32_t occurredAtMs = 0;
   uint32_t id = 0;       // Assigned by the transport coordinator, not the policy.
   uint32_t episode = 0;  // One abnormal period, including its recovery.
+  uint8_t recipients = 0; // Transport-owned target mask; policy remains recipient-neutral.
 };
 
 struct SmsPolicyTracker {

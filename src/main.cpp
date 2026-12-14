@@ -15,7 +15,17 @@
 #if __has_include("local_sms_config.h")
 #include "local_sms_config.h"
 #else
-#define SMS_RECIPIENT ""
+#define SMS_RECIPIENT_A ""
+#define SMS_RECIPIENT_B ""
+#endif
+#if defined(SMS_RECIPIENT) && !defined(SMS_RECIPIENT_A)
+#define SMS_RECIPIENT_A SMS_RECIPIENT // Existing private configuration remains usable.
+#endif
+#ifndef SMS_RECIPIENT_A
+#define SMS_RECIPIENT_A ""
+#endif
+#ifndef SMS_RECIPIENT_B
+#define SMS_RECIPIENT_B ""
 #endif
 
 OneWire oneWire(PIN_ONEWIRE);
@@ -30,7 +40,7 @@ AlertTracker alertTracker;
 SmsPolicyTracker smsTracker;
 HardwareSerial gsmSerial(2);
 Sim800Uart gsmUart(gsmSerial);
-SmsTransport smsTransport(SMS_RECIPIENT);
+SmsTransport smsTransport(SMS_RECIPIENT_A, SMS_RECIPIENT_B);
 logging::Coordinator<> logCoordinator;
 logging::UnavailableSink logSink; // No physical storage driver in VC-006C1.
 uint32_t previousRead = 0;
@@ -150,7 +160,7 @@ void setup() {
   sensorPresent = temperatureSensor.getDeviceCount() > 0;
   if (sensorPresent) temperatureSensor.setResolution(12);
   if (smsTransport.enabled()) gsmUart.begin(GSM_UART_BAUD, PIN_GSM_RX, PIN_GSM_TX);
-  else Serial.println("SMS disabled: local recipient is missing or invalid.");
+  else Serial.println("SMS disabled: both local recipients are missing or invalid.");
   if (!sensorPresent) Serial.println("No DS18B20 found; SENSOR ERROR state expected.");
   Serial.println("Vaccine Carrier ESP32 DEMO: local monitoring and SIM800L transport");
   Serial.println("NOT for use with real vaccines. 2-8 C range is configurable.");
@@ -187,8 +197,8 @@ void processSample(float temperature, uint32_t now) {
 
 void loop() {
   const uint32_t now = static_cast<uint32_t>(millis());
-  const uint32_t priorOutcomeId = smsTransport.lastOutcomeId();
-  const SmsOutcome priorOutcome = smsTransport.lastOutcome();
+  const uint32_t priorOutcomeId[] = {smsTransport.recipientOutcomeId(0), smsTransport.recipientOutcomeId(1)};
+  const SmsOutcome priorOutcome[] = {smsTransport.recipientOutcome(0), smsTransport.recipientOutcome(1)};
   const uint32_t priorStale = smsTransport.droppedStale();
   const uint32_t priorObsolete = smsTransport.droppedObsolete();
   const uint32_t priorReconnects = smsTransport.reconnects();
@@ -235,18 +245,23 @@ void loop() {
   if (smsTransport.droppedObsolete() != priorObsolete)
     Serial.println("SMS EVENT DEFERRED: obsolete queued state discarded.");
   if (smsTransport.totalAttempts() != priorAttempts) {
-    Serial.print("SMS ATTEMPT: event="); Serial.print(smsTransport.lastAttemptEventId());
+    Serial.print("SMS ATTEMPT: slot="); Serial.print(SmsTransport::recipientLabel(smsTransport.lastRecipient()));
+    Serial.print(" event="); Serial.print(smsTransport.lastAttemptEventId());
     Serial.print(" attempt="); Serial.println(smsTransport.lastAttemptNumber());
   }
-  if (smsTransport.lastOutcomeId() != priorOutcomeId || smsTransport.lastOutcome() != priorOutcome) {
-    Serial.print("SMS OUTCOME: event="); Serial.print(smsTransport.lastOutcomeId());
-    Serial.print(" result="); Serial.print(smsOutcomeText(smsTransport.lastOutcome()));
-    if (smsTransport.lastCmsError() >= 0) {
+  for (uint8_t slot = 0; slot < 2; ++slot) {
+    if (smsTransport.recipientOutcomeId(slot) == priorOutcomeId[slot] &&
+        smsTransport.recipientOutcome(slot) == priorOutcome[slot]) continue;
+    Serial.print("SMS OUTCOME: slot="); Serial.print(SmsTransport::recipientLabel(slot));
+    Serial.print(" event="); Serial.print(smsTransport.recipientOutcomeId(slot));
+    Serial.print(" result="); Serial.print(smsOutcomeText(smsTransport.recipientOutcome(slot)));
+    if (smsTransport.lastCmsError() >= 0 && slot == smsTransport.lastRecipient()) {
       Serial.print(" CMS="); Serial.print(smsTransport.lastCmsError());
     }
     Serial.println();
   }
-  logCoordinator.observeSms(logging::SmsSnapshot::read(smsTransport), now);
+  logCoordinator.observeSms(logging::SmsSnapshot::read(smsTransport, 0), now);
+  logCoordinator.observeSms(logging::SmsSnapshot::read(smsTransport, 1), now);
   logCoordinator.service(logSink, static_cast<uint32_t>(millis()));
   if (uint32_t(now - previousStatus) >= STATUS_INTERVAL_MS) {
     previousStatus = now;

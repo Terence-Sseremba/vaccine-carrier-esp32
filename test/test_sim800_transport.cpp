@@ -42,7 +42,173 @@ static void submitPrompt(SmsTransport& modem, FakeUart& io, uint32_t now) {
   io.clear();
 }
 
+// Reserved test destinations only. No real recipient configuration belongs here.
+static void dualRecipients() {
+  FakeUart io;
+  SmsTransport both("+12025550123", "+12025550124");
+  assert(both.recipientEnabled(0) && both.recipientEnabled(1));
+  initialize(both, io);
+  both.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, io);
+  submitPrompt(both, io, 0);
+  feed(both, io, "+CMGS: 1\r\nOK\r\n", 1);
+  assert(both.recipientOutcome(0) == SmsOutcome::SUBMITTED);
+  assert(both.hasActive()); // A's acceptance cannot complete B.
+  both.tick(2, io);
+  assert(io.sent == "AT+CMGS=\"+12025550124\"\r"); io.clear();
+  feed(both, io, "> ", 2); io.clear();
+  feed(both, io, "+CMGS: 2\r\nOK\r\n", 3);
+  assert(both.recipientOutcome(1) == SmsOutcome::SUBMITTED && !both.hasActive());
+  assert(both.recipientOutcomeId(0) == both.recipientOutcomeId(1));
+  assert(both.recipientEpisode(0) == both.recipientEpisode(1));
+  assert(both.totalAttempts() == 2);
+
+  // A may have been accepted while confirmation is lost. B remains pending,
+  // but a silent shared modem must fault instead of attributing late bytes to B.
+  FakeUart silentIo;
+  SmsTransport ambiguousA("+12025550123", "+12025550124");
+  initialize(ambiguousA, silentIo);
+  ambiguousA.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, silentIo);
+  submitPrompt(ambiguousA, silentIo, 0);
+  ambiguousA.tick(65000, silentIo);
+  assert(ambiguousA.recipientOutcome(0) == SmsOutcome::AMBIGUOUS);
+  assert(ambiguousA.hasActive() && ambiguousA.recipientAttempts(1) == 0);
+  ambiguousA.tick(130000, silentIo);
+  assert(ambiguousA.phase() == SmsTransport::Phase::Fault);
+  feed(ambiguousA, silentIo, "+CMGS: 9\r\nOK\r\n", 130001);
+  ambiguousA.tick(200000, silentIo);
+  assert(ambiguousA.recipientOutcome(0) == SmsOutcome::AMBIGUOUS);
+  assert(ambiguousA.recipientAttempts(1) == 0 && ambiguousA.hasActive());
+
+  SmsTransport duplicate("+12025550123", "12025550123");
+  assert(duplicate.recipientEnabled(0) && !duplicate.recipientEnabled(1));
+  SmsTransport onlyB("", "+12025550124");
+  assert(!onlyB.recipientEnabled(0) && onlyB.recipientEnabled(1));
+  SmsTransport invalidA("bad\rAT", "+12025550124");
+  SmsTransport invalidB("+12025550123", "bad");
+  assert(!invalidA.recipientEnabled(0) && invalidA.recipientEnabled(1));
+  assert(invalidB.recipientEnabled(0) && !invalidB.recipientEnabled(1));
+  SmsTransport neither("bad", ""); assert(!neither.enabled());
+  assert(std::string(SmsTransport::recipientLabel(0)) == "A");
+  assert(std::string(SmsTransport::recipientLabel(1)) == "B");
+
+  FakeUart routingIo;
+  initialize(onlyB, routingIo);
+  onlyB.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, routingIo);
+  onlyB.tick(0, routingIo);
+  assert(routingIo.sent == "AT+CMGS=\"+12025550124\"\r"); routingIo.clear();
+  initialize(invalidA, routingIo);
+  invalidA.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, routingIo);
+  invalidA.tick(0, routingIo);
+  assert(routingIo.sent == "AT+CMGS=\"+12025550124\"\r"); routingIo.clear();
+  initialize(invalidB, routingIo);
+  invalidB.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, routingIo);
+  invalidB.tick(0, routingIo);
+  assert(routingIo.sent == "AT+CMGS=\"+12025550123\"\r"); routingIo.clear();
+}
+
+static void dualFailuresAndFairness() {
+  FakeUart io;
+  SmsTransport aFails("+12025550123", "+12025550124");
+  initialize(aFails, io);
+  aFails.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, io);
+  aFails.tick(0, io); assert(io.sent == "AT+CMGS=\"+12025550123\"\r"); io.clear();
+  feed(aFails, io, "+CMS ERROR: 500\r\n", 1);
+  assert(aFails.recipientAttemptNumber(0) == 1 && aFails.recipientAttempts(1) == 0);
+  initialize(aFails, io, 5001, TempState::TooHot);
+  aFails.tick(5001, io); // B's first attempt precedes A's retry.
+  assert(io.sent == "AT+CMGS=\"+12025550124\"\r"); io.clear();
+  feed(aFails, io, "> ", 5001); io.clear();
+  feed(aFails, io, "+CMGS: 2\r\nOK\r\n", 5002);
+  assert(aFails.recipientOutcome(1) == SmsOutcome::SUBMITTED);
+  aFails.tick(29999, io); assert(io.sent.empty());
+  aFails.tick(30000, io);
+  assert(io.sent == "AT+CMGS=\"+12025550123\"\r"); io.clear();
+  assert(aFails.recipientAttemptNumber(0) == 2 && aFails.recipientAttempts(1) == 1);
+  feed(aFails, io, "+CMS ERROR: 500\r\n", 30001);
+  assert(aFails.recipientOutcome(0) == SmsOutcome::REJECTED);
+  assert(aFails.recipientOutcome(1) == SmsOutcome::SUBMITTED);
+  assert(!aFails.hasActive());
+
+  SmsTransport bFails("+12025550123", "+12025550124");
+  initialize(bFails, io);
+  bFails.onSample(TempState::TooCold,
+      {SmsEventKind::AbnormalTransition, TempState::TooCold, 0}, 0, io);
+  submitPrompt(bFails, io, 0);
+  feed(bFails, io, "+CMGS: 3\r\nOK\r\n", 1);
+  bFails.tick(2, io);
+  assert(io.sent == "AT+CMGS=\"+12025550124\"\r"); io.clear();
+  feed(bFails, io, "+CMS ERROR: 500\r\n", 3);
+  assert(bFails.recipientOutcome(0) == SmsOutcome::SUBMITTED);
+  assert(bFails.recipientAttemptNumber(1) == 1);
+  initialize(bFails, io, 5003, TempState::TooCold);
+  bFails.tick(30001, io); assert(io.sent.empty());
+  bFails.tick(30002, io);
+  assert(io.sent == "AT+CMGS=\"+12025550124\"\r"); io.clear();
+  feed(bFails, io, "+CMS ERROR: 500\r\n", 30003);
+  assert(bFails.recipientOutcome(0) == SmsOutcome::SUBMITTED);
+  assert(bFails.recipientOutcome(1) == SmsOutcome::REJECTED);
+  assert(bFails.recipientAttemptNumber(0) == 1 && bFails.recipientAttemptNumber(1) == 2);
+}
+
+static void dualAmbiguityAndRecovery() {
+  FakeUart io;
+  SmsTransport aAmbiguous("+12025550123", "+12025550124");
+  initialize(aAmbiguous, io);
+  aAmbiguous.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, io);
+  submitPrompt(aAmbiguous, io, 0);
+  aAmbiguous.tick(65000, io);
+  assert(aAmbiguous.recipientOutcome(0) == SmsOutcome::AMBIGUOUS);
+  feed(aAmbiguous, io, "+CMGS: 7\r\nOK\r\n", 65001);
+  initialize(aAmbiguous, io, 70001, TempState::TooHot);
+  aAmbiguous.tick(70001, io);
+  assert(io.sent == "AT+CMGS=\"+12025550124\"\r"); io.clear();
+  assert(aAmbiguous.recipientAttempts(0) == 1 && aAmbiguous.recipientAttempts(1) == 1);
+  assert(aAmbiguous.recipientOutcome(0) == SmsOutcome::AMBIGUOUS);
+  feed(aAmbiguous, io, "> ", 70001); io.clear();
+  feed(aAmbiguous, io, "+CMGS: 8\r\nOK\r\n", 70002);
+  assert(aAmbiguous.recipientOutcome(1) == SmsOutcome::SUBMITTED);
+
+  SmsTransport bAmbiguous("+12025550123", "+12025550124");
+  initialize(bAmbiguous, io);
+  bAmbiguous.onSample(TempState::TooHot,
+      {SmsEventKind::AbnormalTransition, TempState::TooHot, 0}, 0, io);
+  submitPrompt(bAmbiguous, io, 0);
+  feed(bAmbiguous, io, "+CMGS: 9\r\nOK\r\n", 1);
+  bAmbiguous.tick(2, io); io.clear();
+  feed(bAmbiguous, io, "> ", 2); io.clear();
+  bAmbiguous.tick(65002, io);
+  assert(bAmbiguous.recipientOutcome(0) == SmsOutcome::SUBMITTED);
+  assert(bAmbiguous.recipientOutcome(1) == SmsOutcome::AMBIGUOUS);
+  feed(bAmbiguous, io, "+CMGS: 10\r\nOK\r\n", 65003);
+  initialize(bAmbiguous, io, 70003, TempState::TooHot);
+  bAmbiguous.tick(70003, io);
+  assert(io.sent.empty() && bAmbiguous.recipientAttempts(1) == 1);
+  bAmbiguous.onSample(TempState::Normal,
+      {SmsEventKind::Recovery, TempState::Normal, 70004}, 70004, io);
+  assert(bAmbiguous.queued() == 1); // Only A has accepted abnormal history.
+  bAmbiguous.tick(70004, io);
+  assert(io.sent == "AT+CMGS=\"+12025550123\"\r"); io.clear();
+  feed(bAmbiguous, io, "> ", 70004); io.clear();
+  bAmbiguous.tick(135004, io); // Recovery submission is now ambiguous.
+  assert(bAmbiguous.recipientOutcome(0) == SmsOutcome::AMBIGUOUS);
+  feed(bAmbiguous, io, "OK\r\n", 135005);
+  initialize(bAmbiguous, io, 140005, TempState::Normal);
+  bAmbiguous.tick(140005, io);
+  assert(io.sent.empty() && bAmbiguous.queued() == 0);
+  assert(bAmbiguous.recipientAttempts(0) == 2 && bAmbiguous.recipientAttempts(1) == 1);
+}
+
 int main() {
+  dualRecipients();
+  dualFailuresAndFairness();
+  dualAmbiguityAndRecovery();
   // Recipient validation prevents AT command injection and disabled mode does
   // not accumulate events.
   assert(SmsTransport::validRecipient("+12025550123"));
@@ -86,13 +252,37 @@ int main() {
     if (c == '\n' && reply.kind == AtReplyKind::Other) continue;
   }
 
-  // A silent modem times out and enters bounded backoff.
+  // A silent modem cannot be reused until its old command terminates.
   SmsTransport silent("+12025550123");
   silent.tick(0, io); assert(io.sent == "AT\r"); io.clear();
   silent.tick(4999, io); assert(io.sent.empty());
-  silent.tick(5000, io); assert(silent.phase() == SmsTransport::Phase::Backoff);
+  silent.tick(5000, io); assert(silent.phase() == SmsTransport::Phase::Drain);
   silent.tick(9999, io); assert(io.sent.empty());
-  silent.tick(10000, io); assert(io.sent == "AT\r"); io.clear();
+  feed(silent, io, "OK\r\n", 10000); // Old response is drained, not reused.
+  silent.tick(14999, io); assert(io.sent.empty());
+  silent.tick(15000, io); assert(io.sent == "AT\r"); io.clear();
+
+  FakeUart silentIo;
+  SmsTransport neverReplies("+12025550123");
+  neverReplies.tick(0, silentIo); silentIo.clear();
+  neverReplies.tick(5000, silentIo);
+  assert(neverReplies.phase() == SmsTransport::Phase::Drain);
+  neverReplies.tick(69999, silentIo);
+  assert(neverReplies.phase() == SmsTransport::Phase::Drain);
+  neverReplies.tick(70000, silentIo);
+  assert(neverReplies.phase() == SmsTransport::Phase::Fault);
+  feed(neverReplies, silentIo, "OK\r\n", 70001);
+  neverReplies.tick(999999, silentIo);
+  assert(neverReplies.phase() == SmsTransport::Phase::Fault && silentIo.sent.empty());
+
+  FakeUart deadlineIo;
+  SmsTransport deadlineReply("+12025550123");
+  deadlineReply.tick(0, deadlineIo); deadlineIo.clear();
+  deadlineReply.tick(5000, deadlineIo);
+  feed(deadlineReply, deadlineIo, "OK\r\n", 70000); // UART service precedes tick.
+  assert(deadlineReply.phase() == SmsTransport::Phase::Fault);
+  deadlineReply.tick(75000, deadlineIo);
+  assert(deadlineIo.sent.empty());
 
   // SIM not ready and delayed registration do not advance to SMS setup.
   SmsTransport waiting("+12025550123");
@@ -221,6 +411,8 @@ int main() {
   ambiguous.tick(65000, io);
   assert(!ambiguous.hasActive() && ambiguous.lastOutcome() == SmsOutcome::AMBIGUOUS);
   assert(ambiguous.queued() == 0);
+  feed(ambiguous, io, "+CMGS: 99\r\nOK\r\n", 65000);
+  assert(ambiguous.lastOutcome() == SmsOutcome::AMBIGUOUS);
   initialize(ambiguous, io, 70000, TempState::TooHot);
   assert(ambiguous.queued() == 0); // No immediate duplicate after ambiguous result.
 
@@ -241,6 +433,7 @@ int main() {
   assert(recovery.lastOutcome() == SmsOutcome::AMBIGUOUS);
   assert(!recovery.hasActive() && recovery.queued() == 0);
   const uint32_t attemptsBeforeReconnect = recovery.totalAttempts();
+  feed(recovery, recoveryIo, "OK\r\n", 65002);
   initialize(recovery, recoveryIo, 70002, TempState::Normal);
   recovery.tick(70003, recoveryIo);
   assert(recovery.lastOutcome() == SmsOutcome::AMBIGUOUS);
@@ -344,7 +537,7 @@ int main() {
   const uint32_t nearWrap = std::numeric_limits<uint32_t>::max() - 100U;
   wrap.tick(nearWrap, wrapIo); wrapIo.clear();
   wrap.tick(4898U, wrapIo); assert(wrapIo.sent.empty());
-  wrap.tick(4899U, wrapIo); assert(wrap.phase() == SmsTransport::Phase::Backoff);
+  wrap.tick(4899U, wrapIo); assert(wrap.phase() == SmsTransport::Phase::Drain);
 
   SmsTransport stale("+12025550123");
   stale.onSample(TempState::TooHot,
