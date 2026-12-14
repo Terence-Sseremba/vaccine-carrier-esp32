@@ -8,6 +8,7 @@ export default tseslint.config(
     ignores: [
       'dist/**',
       'frontend/dist/**',
+      'backend/**',
       'firmware/**',
       'node_modules/**',
       'data/**',
@@ -31,12 +32,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [
-      'backend/src/**/*.ts',
-      'shared/src/**/*.ts',
-      'scripts/**/*.{ts,mjs}',
-      'tests/backend/**/*.ts',
-    ],
+    files: ['shared/src/**/*.ts', 'scripts/**/*.{ts,mjs}', 'tests/shared/**/*.ts'],
     languageOptions: {
       globals: {
         ...globals.node,

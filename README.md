@@ -19,8 +19,8 @@
 | Layer            | Choice                                                         | Rationale                                                                                                                               |
 | ---------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | **Language**     | TypeScript (strict mode)                                       | Single shared contract (`shared/`) between API, validation schemas, state rules, and UI prevents drift.                                 |
-| **Backend**      | Node.js (≥ 22.13) + Express + Zod                              | Lightweight, widely understood, strict schema validation with clear field-level `400` errors.                                           |
-| **Database**     | SQLite via Node built-in `node:sqlite`                         | Zero external services or C++ native build friction; true persistent file storage locally and instant `:memory:` / temp-file DBs in CI. |
+| **Backend**      | Python 3.11+ + FastAPI + Pydantic v2 + SQLite                  | Strict schema validation, interactive OpenAPI `/docs`, ESP32 firmware CSV/batch ingestion, and per-device API key / HMAC / Ed25519 authentication. |
+| **Database**     | SQLite (`sqlite3`, WAL mode locally, `:memory:` in tests)      | Zero external services locally; stores devices, readings, cold-chain events, and hashed device credentials. |
 | **Frontend**     | React 19 + Vite + Tailwind CSS                                 | Fast production builds, responsive desktop/mobile layout implementing the Vaccine Carrier Monitor design system tokens.                 |
 | **Testing & QA** | Vitest + Supertest + React Testing Library + ESLint + Prettier | Fast unit, schema, SQLite persistence, HTTP API, and UI state tests with reproducible CI checks.                                        |
 
@@ -34,12 +34,17 @@
 │   └── src/
 │       ├── components/           # HeroStatusSection, TemperatureTrendChart, HistoryEventsSection, SimulatorDrawer
 │       └── lib/api.ts            # Typed /api/v1 client
-├── backend/                      # Express API, auth middleware, SQLite TelemetryStore
-│   └── src/
-│       ├── app.ts                # Express app factory (shared with integration tests)
-│       ├── config.ts             # Environment config loader
-│       ├── db.ts                 # SQLite schema, persistence, filtering, event derivation
-│       └── middleware/auth.ts
+├── backend/                      # Python FastAPI API, SQLite store, ESP32 CSV/batch ingest & device key auth
+│   ├── app/
+│   │   ├── main.py               # FastAPI app factory, CORS, strict 400 error handler, static SPA serving
+│   │   ├── core/                 # Settings (.env) & API key / HMAC-SHA256 / Ed25519 public-key verification
+│   │   ├── domain/               # 5-state evaluator, DS18B20 fault rules, firmware CSV parser, simulator fixtures
+│   │   ├── db/store.py           # SQLite TelemetryStore (devices, readings, events, device_credentials)
+│   │   ├── schemas/              # Strict Pydantic v2 contracts
+│   │   └── api/v1/               # /api/v1 routers (health, telemetry, devices, readings, events, simulator)
+│   ├── esp32/                    # ESP32 integration guide & safe local_backend_config.example.h template
+│   ├── scripts/                  # seed.py & provision_device_key.py
+│   └── tests/                    # Python stdlib core tests & FastAPI pytest integration tests
 ├── firmware/                     # ESP32 PlatformIO firmware, headers, C++17 host tests & hardware docs
 │   ├── platformio.ini            # PlatformIO ESP32 project configuration
 │   ├── include/                  # Config, logic, SMS policy/transport, logging, OLED & storage headers
@@ -48,12 +53,13 @@
 │   └── docs/                     # Firmware engineering decisions, milestones & schematic handoff
 ├── shared/                       # Shared API contract schemas, 5-state evaluator, simulator fixtures
 ├── scripts/                      # CLI seed, simulator runner, secret hygiene check
-├── tests/                        # Web automated tests (backend unit/DB/API & frontend UI tests)
+├── tests/                        # Frontend UI & shared contract Vitest suites
 │   ├── frontend/
-│   └── backend/
+│   └── shared/
 ├── docs/api-contract-v1.md       # Draft versioned API contract for pre-firmware review
 └── .github/workflows/
-    ├── web-ci.yml                # Web lint, typecheck, security, tests & build CI
+    ├── web-ci.yml                # Frontend & shared lint, typecheck, security, tests & build CI
+    ├── backend-ci.yml            # FastAPI Ruff lint & unittest/pytest CI
     └── firmware-ci.yml           # Firmware host C++17 test suite CI
 ```
 

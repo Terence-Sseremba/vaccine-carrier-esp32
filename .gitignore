@@ -31,4 +31,14 @@ stitch_vaccine_carrier_telemetry_dashboard/
 # Firmware (PlatformIO / C++)
 firmware/.pio/
 firmware/include/local_sms_config.h
+firmware/include/local_backend_config.h
 firmware/test_*
+
+# Backend (Python / FastAPI)
+backend/.venv/
+backend/esp32/local_backend_config.h
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+data/device-keys/
