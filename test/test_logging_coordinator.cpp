@@ -79,7 +79,7 @@ static void submissionThenRegistrationError() {
   assert(storage.records.size() == 3 && coordinator.dropped() == 0);
   const auto& outcome = storage.records[2];
   assert(outcome.event == Event::SmsSubmitted && outcome.sequence == 3 && outcome.uptimeMs == 2);
-  assert(std::string(outcome.details) == "snapshot id=" + std::to_string(submitted.outcomeId) +
+  assert(std::string(outcome.details) == "slot=A snapshot id=" + std::to_string(submitted.outcomeId) +
       " outcome=SUBMITTED_MODEM_ACK_ONLY");
   for (size_t i = 0; i < storage.records.size(); ++i) {
     assert(storage.records[i].sequence == i + 1);
@@ -279,15 +279,37 @@ int main() {
   const Event exactEvents[] = {Event::Boot, Event::SmsSubmitted, Event::SmsSubmitted,
       Event::SmsFailed, Event::SmsAttempt, Event::SmsAttempt, Event::SmsFailed};
   const char* exactDetails[] = {"uptime clock; boot identity best effort",
-      "snapshot id=10 outcome=SUBMITTED_MODEM_ACK_ONLY", "snapshot id=11 outcome=SUBMITTED_MODEM_ACK_ONLY",
-      "snapshot id=11 outcome=REJECTED", "snapshot total=1 latest_id=11 attempt=1",
-      "snapshot total=2 latest_id=11 attempt=2", "snapshot id=11 outcome=REJECTED"};
+      "slot=A snapshot id=10 outcome=SUBMITTED_MODEM_ACK_ONLY", "slot=A snapshot id=11 outcome=SUBMITTED_MODEM_ACK_ONLY",
+      "slot=A snapshot id=11 outcome=REJECTED", "slot=A snapshot total=1 latest_id=11 attempt=1",
+      "slot=A snapshot total=2 latest_id=11 attempt=2", "slot=A snapshot id=11 outcome=REJECTED"};
   assert(identitySink.records.size() == 7);
   for (size_t i = 0; i < 7; ++i) {
     const auto& r = identitySink.records[i];
     assert(r.kind == Kind::Event && r.event == exactEvents[i] && r.sequence == i + 1);
     assert(std::string(r.details) == exactDetails[i]);
   }
+
+  // Independent recipient observations never turn A's outcome into B's.
+  Coordinator<> dualLog; FakeStorage dualSink; assert(dualLog.begin("dual-log", 0));
+  SmsSnapshot a, b;
+  a.slot = 0; a.attempts = 1; a.attemptId = 42; a.attemptNumber = 1;
+  a.outcomeId = 42; a.outcome = SmsOutcome::SUBMITTED;
+  b.slot = 1; b.attempts = 1; b.attemptId = 42; b.attemptNumber = 1;
+  b.outcomeId = 42; b.outcome = SmsOutcome::REJECTED;
+  dualLog.observeSms(a, 1); dualLog.observeSms(b, 2);
+  dualLog.observeSms(a, 3); dualLog.observeSms(b, 3);
+  drain(dualLog, dualSink);
+  assert(count(dualSink, Event::SmsAttempt) == 2);
+  assert(count(dualSink, Event::SmsSubmitted) == 1);
+  assert(count(dualSink, Event::SmsFailed) == 1);
+  bool sawA = false, sawB = false;
+  for (const auto& r : dualSink.records) {
+    const std::string details(r.details);
+    assert(details.find("1202555") == std::string::npos);
+    if (r.event == Event::SmsSubmitted) sawA = details.find("slot=A") != std::string::npos;
+    if (r.event == Event::SmsFailed) sawB = details.find("slot=B") != std::string::npos;
+  }
+  assert(sawA && sawB);
 
   // Formatter failure is diagnostic, throttled, and never removes the bad row.
   Coordinator<> formatting; FakeStorage formatSink; assert(formatting.begin("formatting", 0));

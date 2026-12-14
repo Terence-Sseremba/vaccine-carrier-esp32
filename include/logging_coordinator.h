@@ -5,17 +5,19 @@
 namespace logging {
 // Latest observable transport diagnostics, not a stream of every modem outcome.
 struct SmsSnapshot {
+  uint8_t slot = 0;
   uint32_t attempts = 0, attemptId = 0;
   uint8_t attemptNumber = 0;
   uint32_t outcomeId = 0;
   SmsOutcome outcome = SmsOutcome::NOT_ATTEMPTED;
   int cms = -1; // Global modem diagnostic; not associated with outcomeId.
   uint32_t full = 0, stale = 0, obsolete = 0;
-  static SmsSnapshot read(const SmsTransport& transport) {
+  static SmsSnapshot read(const SmsTransport& transport, uint8_t slot = 0) {
     SmsSnapshot s;
-    s.attempts = transport.totalAttempts(); s.attemptId = transport.lastAttemptEventId();
-    s.attemptNumber = transport.lastAttemptNumber(); s.outcomeId = transport.lastOutcomeId();
-    s.outcome = transport.lastOutcome(); s.cms = transport.lastCmsError();
+    s.slot = slot;
+    s.attempts = transport.recipientAttempts(slot); s.attemptId = transport.recipientAttemptId(slot);
+    s.attemptNumber = transport.recipientAttemptNumber(slot); s.outcomeId = transport.recipientOutcomeId(slot);
+    s.outcome = transport.recipientOutcome(slot); s.cms = transport.lastCmsError();
     s.full = transport.droppedFull(); s.stale = transport.droppedStale();
     s.obsolete = transport.droppedObsolete();
     return s;
@@ -88,9 +90,12 @@ template<size_t Capacity = 16> class Coordinator {
   }
   void observeSms(const SmsSnapshot& s, uint32_t now) {
     if (!started_) return;
+    if (s.slot > 1) return;
+    SmsSnapshot& previous = sms_[s.slot];
     char details[DETAILS_CAPACITY];
-    if (s.attempts != sms_.attempts) {
-      std::snprintf(details, sizeof details, "snapshot total=%lu latest_id=%lu attempt=%u",
+    if (s.attempts != previous.attempts) {
+      std::snprintf(details, sizeof details, "slot=%s snapshot total=%lu latest_id=%lu attempt=%u",
+           SmsTransport::recipientLabel(s.slot),
           static_cast<unsigned long>(s.attempts), static_cast<unsigned long>(s.attemptId),
           static_cast<unsigned>(s.attemptNumber));
       event(now, Event::SmsAttempt, details);
@@ -98,7 +103,7 @@ template<size_t Capacity = 16> class Coordinator {
     // Global CMS can change during unrelated registration/configuration commands.
     // Only an observed identity/outcome transition establishes a new outcome.
     // sms_ still tracks nonterminal states so observed retry transitions survive.
-    if (s.outcomeId != sms_.outcomeId || s.outcome != sms_.outcome) {
+    if (s.outcomeId != previous.outcomeId || s.outcome != previous.outcome) {
       const char* result = nullptr;
       switch (s.outcome) {
         case SmsOutcome::SUBMITTED: result = "SUBMITTED_MODEM_ACK_ONLY"; break;
@@ -109,18 +114,19 @@ template<size_t Capacity = 16> class Coordinator {
         default: break;
       }
       if (result) {
-        std::snprintf(details, sizeof details, "snapshot id=%lu outcome=%s",
+        std::snprintf(details, sizeof details, "slot=%s snapshot id=%lu outcome=%s",
+            SmsTransport::recipientLabel(s.slot),
             static_cast<unsigned long>(s.outcomeId), result);
         event(now, s.outcome == SmsOutcome::SUBMITTED ? Event::SmsSubmitted : Event::SmsFailed, details);
       }
     }
-    if (s.full != sms_.full || s.stale != sms_.stale || s.obsolete != sms_.obsolete) {
+    if (s.slot == 0 && (s.full != previous.full || s.stale != previous.stale || s.obsolete != previous.obsolete)) {
       std::snprintf(details, sizeof details, "snapshot full=%lu stale=%lu obsolete=%lu",
           static_cast<unsigned long>(s.full), static_cast<unsigned long>(s.stale),
           static_cast<unsigned long>(s.obsolete));
       event(now, Event::SmsQueueLoss, details);
     }
-    sms_ = s;
+    previous = s;
   }
   // At most one synchronous sink call per second. The sink's latency is unbounded
   // by this API; do not infer physical SD timing from an immediate fake sink.
@@ -172,7 +178,7 @@ template<size_t Capacity = 16> class Coordinator {
   Factory factory_{""};
   Schedule schedule_;
   Queue<Capacity> queue_;
-  SmsSnapshot sms_;
+  SmsSnapshot sms_[2];
   TempState previous_ = TempState::SensorFault;
   bool started_ = false, hasPrevious_ = false, serviced_ = false;
   uint32_t lastService_ = 0;
