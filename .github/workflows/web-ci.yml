@@ -1,0 +1,60 @@
+name: Web CI (VC-WEB-001)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Security, Tests & Build
+    runs-on: ubuntu-latest
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      INGEST_API_KEY: ci-ephemeral-test-key-not-secret
+      DATABASE_PATH: /tmp/vc-web-ci-test.db
+      STALE_THRESHOLD_SECONDS: '300'
+      SIMULATOR_ENABLED: 'true'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@39370e3970a6d050c480ffad7ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22.14.0'
+          cache: 'npm'
+
+      - name: Install dependencies reproducibly from lockfile
+        run: npm ci
+
+      - name: Secret & sensitive-data hygiene check
+        run: npm run security:check
+
+      - name: Format check (Prettier)
+        run: npm run format:check
+
+      - name: Lint check (ESLint)
+        run: npm run lint
+
+      - name: TypeScript typecheck (shared & frontend)
+        run: npm run typecheck
+
+      - name: Run shared schema & React UI tests
+        run: npm test
+
+      - name: Production frontend build
+        run: npm run build
+
+      - name: Dependency vulnerability audit (high/critical)
+        run: npm audit --omit=dev --audit-level=high

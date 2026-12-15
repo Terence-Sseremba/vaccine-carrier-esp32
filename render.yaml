@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: vaccine-carrier-api
+    runtime: python
+    plan: free
+    autoDeploy: true
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: NODE_ENV
+        value: production
+      # On Render's free tier, local disk is ephemeral across restarts/deploys.
+      # Upgrade to a paid plan and uncomment `disk:` below with DATABASE_PATH=/var/data/vaccine-carrier.db
+      # for persistent SQLite storage across restarts.
+      - key: DATABASE_PATH
+        value: ./data/vaccine-carrier.db
+      - key: INGEST_API_KEY
+        generateValue: true
+      - key: ADMIN_API_KEY
+        generateValue: true
+      # Set to your production Vercel URL (e.g. https://vaccine-carrier.vercel.app)
+      - key: CORS_ORIGIN
+        sync: false
+      # Allows Vercel preview deployments automatically; tighten or clear before clinical field trials
+      - key: CORS_ORIGIN_REGEX
+        value: ^https://.*\.vercel\.app$
+      - key: STALE_THRESHOLD_SECONDS
+        value: "300"
+      # Keep enabled for Milestone 1 university demo; set both to false before real ESP32 field trials
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: AUTO_SEED_ON_EMPTY
+        value: "true"
+    # Optional persistent disk (requires Render Starter plan or higher):
+    # disk:
+    #   name: vaccine-carrier-sqlite
+    #   mountPath: /var/data
+    #   sizeGB: 1

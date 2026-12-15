@@ -1,9 +1,11 @@
-name: Host C++ tests
+name: Firmware Host C++ Tests
 
 on:
   push:
     branches:
+      - main
       - 'feature/**'
+      - 'feat/**'
   pull_request:
 
 permissions:
@@ -12,6 +14,9 @@ permissions:
 jobs:
   host-tests:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
     steps:
       - uses: actions/checkout@v4
       - name: Compile and run VC-002 logic tests
